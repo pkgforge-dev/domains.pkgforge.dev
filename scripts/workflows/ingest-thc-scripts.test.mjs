@@ -255,7 +255,7 @@ test('ingest-thc scripts: a backfill of four days plans a leg for each listed da
   const promote = w.step(
     PROMOTE,
     'move',
-    { REGISTRY_TOKEN: TOKEN, ADD: move.outputs.add, REPLACE: '', PSL: '', ROLLBACK_TO: '', GAP: move.outputs.gap, PARTIAL: 'true' },
+    { REGISTRY_TOKEN: TOKEN, ADD: move.outputs.add, REPLACE: '', PSL: '', ROLLBACK_TO: '', GAP: move.outputs.gap, EXPECTED_ROOT: '', PARTIAL: 'true' },
     { temp: w.job('promote'), now: NOW, recordings },
   );
   assert.equal(promote.status, 0, promote.text);

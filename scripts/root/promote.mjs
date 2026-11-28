@@ -9,6 +9,7 @@
 //      too is the first promotion, and the first root is root_seq 1, previous
 //      null, as_of null, with no dataset unless --add names packs; present is a
 //      root that does not read publicly, exit 4 and nothing written;
+//      --expect-root requires the caller's exact live manifest digest here;
 //   2. read each --add and each new pack of --replace: its manifest with no
 //      credential and its index head by range, and the head of its time copy's
 //      index too when it carries one (scripts/root/lib.mjs packFacts);
@@ -118,9 +119,9 @@ import { EXIT, Fault, liveRoot, login, missingPacks, packFacts, parsePackRef, Pr
 
 export { EXIT };
 const USAGE =
-  'usage: node scripts/root/promote.mjs [--add PKG:TAG[@sha256:HEX64]]... [--replace OLD[,OLD...]=NEW]... [--psl psl-SHA12] [--gap SOURCE=YYYY-MM-DD]... [--fetched SOURCE=TIME]... [--coverage FILE] [--sources FILE] [--partial] | --fixture NAME';
+  'usage: node scripts/root/promote.mjs [--expect-root sha256:HEX64] [--add PKG:TAG[@sha256:HEX64]]... [--replace OLD[,OLD...]=NEW]... [--psl psl-SHA12] [--gap SOURCE=YYYY-MM-DD]... [--fetched SOURCE=TIME]... [--coverage FILE] [--sources FILE] [--partial] | --fixture NAME';
 const REPEATED = new Set(['--add', '--replace', '--gap', '--fetched']);
-const SINGLE = new Set(['--psl', '--coverage', '--sources', '--fixture']);
+const SINGLE = new Set(['--psl', '--coverage', '--sources', '--fixture', '--expect-root']);
 // A flag of no value.
 const SWITCH = new Set(['--partial']);
 // Packs read at once in step 2.
@@ -139,7 +140,7 @@ function parseAddition(word) {
 
 // The plan from argv, or UsageError.
 export function parsePromoteArgs(argv) {
-  const o = { add: [], replace: [], gap: [], fetched: [], psl: null, coverage: null, sources: null, fixture: null, partial: false };
+  const o = { add: [], replace: [], gap: [], fetched: [], psl: null, coverage: null, sources: null, fixture: null, partial: false, 'expect-root': null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const eq = a.indexOf('=');
@@ -159,6 +160,8 @@ export function parsePromoteArgs(argv) {
     else o[key] = value;
   }
   if (o.fixture !== null && argv.length !== 2) throw new UsageError('--fixture NAME takes no other flag');
+  const expectedRoot = o['expect-root'];
+  if (expectedRoot !== null && !DIGEST.test(expectedRoot)) throw new UsageError('--expect-root needs sha256:<64 lowercase hex digits>');
   const add = o.add.map(parseAddition);
   const replace = o.replace.map((r) => {
     const k = r.lastIndexOf('=');
@@ -181,7 +184,7 @@ export function parsePromoteArgs(argv) {
     fetched[m[1]] = m[2];
   }
   if (o.psl !== null && !/^psl-[0-9a-f]{12}$/.test(o.psl)) throw new UsageError(`--psl ${JSON.stringify(o.psl)} is not a tag psl-<12 hex> of the ref package`);
-  return { add, replace, gaps, fetched, psl: o.psl, coverage: o.coverage, sources: o.sources ?? DEFAULT_SOURCES, fixture: o.fixture, partial: o.partial };
+  return { add, replace, gaps, fetched, psl: o.psl, coverage: o.coverage, sources: o.sources ?? DEFAULT_SOURCES, fixture: o.fixture, partial: o.partial, expectedRoot };
 }
 
 // PKG:TAG of a pack entry.
@@ -377,6 +380,9 @@ async function promoteIn(plan, deps) {
     const config = await login(work, deps);
     const ctx = { deps, config, work, reader };
     const live = await liveRoot(reader, ctx);
+    if (plan.expectedRoot !== null && live?.digest !== plan.expectedRoot) {
+      throw new Fault(`root:latest changed: expected ${plan.expectedRoot}, found ${live?.digest ?? 'no live root'}`);
+    }
     out(live === null ? 'live none: root:latest does not exist; this is the first root' : `live root:latest ${live.digest} root_seq ${live.root.root_seq} as_of ${live.root.as_of ?? 'none'}`);
     const psl = plan.psl !== null ? await pinnedPsl(reader, plan.psl, deps) : (live?.root.psl ?? null);
     if (psl === null) throw new UsageError('the first root needs --psl psl-<sha12>, the list the ref package pins');

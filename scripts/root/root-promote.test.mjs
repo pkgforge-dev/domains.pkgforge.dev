@@ -26,9 +26,9 @@ const wf = parse(TEXT);
 const job = wf.jobs.promote;
 const steps = job.steps;
 const step = (name) => steps.find((s) => s.name === name);
-const INPUTS = ['add', 'replace', 'psl', 'rollback_to', 'gap'];
+const INPUTS = ['add', 'replace', 'psl', 'rollback_to', 'gap', 'expected_root'];
 
-test('root-promote: called and dispatched with the same five string inputs and the boolean partial, default false, in the group root-writer with queue: max and no cancel', () => {
+test('root-promote: called and dispatched with the same six string inputs and the boolean partial, default false, in the group root-writer with queue: max and no cancel', () => {
   for (const trigger of ['workflow_call', 'workflow_dispatch']) {
     assert.deepEqual(Object.keys(wf.on[trigger].inputs), [...INPUTS, 'partial'], trigger);
     for (const i of INPUTS) assert.deepEqual([wf.on[trigger].inputs[i].type, wf.on[trigger].inputs[i].required, wf.on[trigger].inputs[i].default], ['string', false, ''], `${trigger}.${i}`);
@@ -66,6 +66,7 @@ test('root-promote: only the move step holds the token; the links and oras come 
     PSL: '${{ inputs.psl }}',
     ROLLBACK_TO: '${{ inputs.rollback_to }}',
     GAP: '${{ inputs.gap }}',
+    EXPECTED_ROOT: '${{ inputs.expected_root }}',
     PARTIAL: '${{ inputs.partial }}',
   });
   assert.doesNotMatch(move.run, /REGISTRY_TOKEN/);
@@ -126,7 +127,7 @@ function runMove(t, env) {
   const r = spawnSync(BASH, ['-c', `${prelude}${script}`], {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, FAKE_BIN: bin, FAKE_LOG: posix(log), GITHUB_OUTPUT: posix(output), ADD: '', REPLACE: '', PSL: '', ROLLBACK_TO: '', GAP: '', PARTIAL: 'false', ...env },
+    env: { ...process.env, FAKE_BIN: bin, FAKE_LOG: posix(log), GITHUB_OUTPUT: posix(output), ADD: '', REPLACE: '', PSL: '', ROLLBACK_TO: '', GAP: '', EXPECTED_ROOT: '', PARTIAL: 'false', ...env },
   });
   const calls = readFileSync(log, 'utf8')
     .split('--\n')
@@ -157,6 +158,18 @@ test('root-promote: the move step passes each input word to promote.mjs as its o
   assert.match(three.stdout, /::error::the move of root:latest exited 3/);
 });
 
+test('root-promote: expected_root reaches the ordinary writer as one optional digest flag', { skip: BASH === null ? 'no bash on this machine' : false }, (t) => {
+  const digest = `sha256:${'a'.repeat(64)}`;
+  const r = runMove(t, { ADD: 'obs:a', EXPECTED_ROOT: digest, PARTIAL: 'true' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.calls, [['scripts/root/promote.mjs', '--add', 'obs:a', '--expect-root', digest, '--partial']]);
+  const offGrammar = `${digest} --partial`;
+  const bad = runMove(t, { EXPECTED_ROOT: offGrammar, FAKE_EXIT: '2' });
+  assert.equal(bad.status, 2, bad.stderr);
+  assert.deepEqual(bad.calls, [['scripts/root/promote.mjs', '--expect-root', offGrammar]]);
+  assert.equal(bad.output, 'rc=2\n');
+});
+
 test('root-promote: partial true passes --partial last, false passes nothing, and any other value runs nothing and fails', { skip: BASH === null ? 'no bash on this machine' : false }, (t) => {
   const on = runMove(t, { ADD: 'obs:a obs:b', PARTIAL: 'true' });
   assert.equal(on.status, 0, on.stderr);
@@ -175,12 +188,19 @@ test('root-promote: rollback_to runs rollback.mjs, alone; with another input it 
   const r = runMove(t, { ROLLBACK_TO: 'r-20261029t091000z' });
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.calls, [['scripts/root/rollback.mjs', '--to', 'r-20261029t091000z']]);
-  for (const extra of [{ ADD: 'names:x' }, { REPLACE: 'names:a=names:b' }, { PSL: 'psl-1f96bae40adf' }, { GAP: 'thc-ct=2026-10-04' }, { PARTIAL: 'true' }]) {
+  for (const extra of [
+    { ADD: 'names:x' },
+    { REPLACE: 'names:a=names:b' },
+    { PSL: 'psl-1f96bae40adf' },
+    { GAP: 'thc-ct=2026-10-04' },
+    { EXPECTED_ROOT: `sha256:${'a'.repeat(64)}` },
+    { PARTIAL: 'true' },
+  ]) {
     const bad = runMove(t, { ROLLBACK_TO: 'r-20261029t091000z', ...extra });
     assert.equal(bad.status, 2, JSON.stringify(extra));
     assert.deepEqual(bad.calls, []);
     assert.equal(bad.output, 'rc=2\n');
-    assert.match(bad.stdout, /::error::rollback_to takes no add, replace, psl, gap or partial/);
+    assert.match(bad.stdout, /::error::rollback_to takes no add, replace, psl, gap, expected_root or partial/);
   }
 });
 

@@ -25,6 +25,10 @@
 # builds a new root (root_seq still grows) that names an older root's packs.
 # Nothing here deletes anything from GHCR (AGENTS.md absolute 13).
 #
+# expected_root holds the caller's preflight manifest digest under root-writer.
+# A changed or absent live root refuses before any addition or replacement is
+# read. The publisher still checks the live digest before the push and move.
+#
 # partial (default false) passes --partial to promote.mjs: it adds the packs
 # of add that the root's live-set rule allows, prints each other one as
 # `waiting PKG:TAG: <the rule's message>` and adds it no more in this run, and
@@ -73,12 +77,17 @@ on:
         required: false
         default: ""
       rollback_to:
-        description: A dated root r-YYYYMMDDtHHMMSSz to roll back to; add, replace, psl and gap stay empty with it, and partial false
+        description: A dated root r-YYYYMMDDtHHMMSSz to roll back to; add, replace, psl, gap and expected_root stay empty with it, and partial false
         type: string
         required: false
         default: ""
       gap:
         description: The days a source lacks, SOURCE=YYYY-MM-DD separated by spaces or newlines
+        type: string
+        required: false
+        default: ""
+      expected_root:
+        description: Optional exact live root manifest digest, sha256:<64 lowercase hex digits>
         type: string
         required: false
         default: ""
@@ -105,12 +114,17 @@ on:
         required: false
         default: ""
       rollback_to:
-        description: A dated root r-YYYYMMDDtHHMMSSz to roll back to; add, replace, psl and gap stay empty with it, and partial false
+        description: A dated root r-YYYYMMDDtHHMMSSz to roll back to; add, replace, psl, gap and expected_root stay empty with it, and partial false
         type: string
         required: false
         default: ""
       gap:
         description: The days a source lacks, SOURCE=YYYY-MM-DD separated by spaces or newlines
+        type: string
+        required: false
+        default: ""
+      expected_root:
+        description: Optional exact live root manifest digest, sha256:<64 lowercase hex digits>
         type: string
         required: false
         default: ""
@@ -191,6 +205,7 @@ jobs:
           PSL: ${{ inputs.psl }}
           ROLLBACK_TO: ${{ inputs.rollback_to }}
           GAP: ${{ inputs.gap }}
+          EXPECTED_ROOT: ${{ inputs.expected_root }}
           PARTIAL: ${{ inputs.partial }}
         run: |
           set -uo pipefail
@@ -213,8 +228,8 @@ jobs:
             echo "::error::gap holds $badgap, which is not SOURCE=YYYY-MM-DD"
             rc=2
           elif [ -n "$ROLLBACK_TO" ]; then
-            if [ "${#adds[@]}" -gt 0 ] || [ "${#replaces[@]}" -gt 0 ] || [ -n "$PSL" ] || [ "${#gaps[@]}" -gt 0 ] || [ "$PARTIAL" = true ]; then
-              echo "::error::rollback_to takes no add, replace, psl, gap or partial"
+            if [ "${#adds[@]}" -gt 0 ] || [ "${#replaces[@]}" -gt 0 ] || [ -n "$PSL" ] || [ "${#gaps[@]}" -gt 0 ] || [ -n "$EXPECTED_ROOT" ] || [ "$PARTIAL" = true ]; then
+              echo "::error::rollback_to takes no add, replace, psl, gap, expected_root or partial"
               rc=2
             else
               node scripts/root/rollback.mjs --to "$ROLLBACK_TO" || rc=$?
@@ -225,6 +240,7 @@ jobs:
             for r in "${replaces[@]}"; do args+=(--replace "$r"); done
             for g in "${gaps[@]}"; do args+=(--gap "$g"); done
             if [ -n "$PSL" ]; then args+=(--psl "$PSL"); fi
+            if [ -n "$EXPECTED_ROOT" ]; then args+=(--expect-root "$EXPECTED_ROOT"); fi
             if [ "$PARTIAL" = true ]; then args+=(--partial); fi
             node scripts/root/promote.mjs "${args[@]}" || rc=$?
           fi

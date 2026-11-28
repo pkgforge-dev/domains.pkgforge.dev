@@ -161,7 +161,7 @@ function liveRun(w, now, label, sources = '') {
     promote = w.step(
       PROMOTE,
       'move',
-      { REGISTRY_TOKEN: TOKEN, ADD: move.outputs.add, REPLACE: '', PSL: '', ROLLBACK_TO: '', GAP: move.outputs.gap, PARTIAL: 'true' },
+      { REGISTRY_TOKEN: TOKEN, ADD: move.outputs.add, REPLACE: '', PSL: '', ROLLBACK_TO: '', GAP: move.outputs.gap, EXPECTED_ROOT: '', PARTIAL: 'true' },
       { temp: w.job(`${label}-promote`), now },
     );
   return { plan, legs, ran, advance, hours, move, promote, next: join(push, 'state', 'next.json') };

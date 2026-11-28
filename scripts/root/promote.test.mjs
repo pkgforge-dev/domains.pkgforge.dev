@@ -176,6 +176,80 @@ test('promote: a matching ISC digest pin extends the live domains edge and reads
     assert.match(r.out.at(-1), /read back with no credential$/);
   }));
 
+test('promote: an expected root refuses a stale live basis even when the remaining pinned addition fits', () =>
+  inRegistry(async (reg, tmp) => {
+    reg.seedPsl();
+    const base = '2026-10-29T09:00:00Z';
+    const day22 = { dataset: 'domains', tier: 'seg', start: '2026-10-22T00:00:00Z', end: '2026-10-23T00:00:00Z' };
+    const thc = await reg.seedPack('obs', 'thc-ct.20261022.0232f4df0831-d', day22);
+    const omitted = await reg.seedPack('obs', 'isc-new.20261022.0232f4df0831-d', { ...day22, sources: ['isc-new'] });
+    const result = await promote(reg, tmp, ['--psl', PSL_TAG, '--add', thc.ref], { now: base });
+    assert.equal(result.code, EXIT.ok, result.text);
+    const prior = await promote(reg, tmp, ['--add', omitted.ref], { now: '2026-10-29T09:10:00Z' });
+    assert.equal(prior.code, EXIT.ok, prior.text);
+    const expected = rootAt(reg, 'latest');
+    assert.equal(expected.root.datasets.domains.length, 2);
+    const rolled = await rollback(['--to', rootTag(base)], depsFor(reg, { tmp, now: '2026-10-29T09:20:00Z' }));
+    assert.equal(rolled, EXIT.ok);
+    const live = rootAt(reg, 'latest');
+    assert.deepEqual(
+      live.root.datasets.domains.map((p) => p.manifest),
+      [thc.digest],
+    );
+
+    const remaining = await reg.seedPack('obs', 'isc-new.20261023.0232f4df0831-d', {
+      ...day22,
+      start: day22.end,
+      end: '2026-10-24T00:00:00Z',
+      sources: ['isc-new'],
+    });
+    const from = reg.w.requests.length;
+    const commands = reg.calls.length;
+    const add = ['--add', `${remaining.ref}@${remaining.digest}`];
+    const now = '2026-10-29T09:30:00Z';
+    const refused = await promote(reg, tmp, ['--expect-root', expected.digest, ...add, '--partial'], { now });
+    assert.equal(refused.code, EXIT.fault, refused.text);
+    assert.equal(refused.err[0], `promote: root:latest changed: expected ${expected.digest}, found ${live.digest}`);
+    assert.ok(!reg.w.requests.slice(from).some((q) => q.url.includes('/obs/')));
+    assert.deepEqual(verbs(reg).slice(commands), ['login']);
+    assert.doesNotMatch(refused.text, /^(built|waiting) /m);
+    assert.equal(rootAt(reg, 'latest').digest, live.digest);
+
+    const accepted = await promote(reg, tmp, [`--expect-root=${live.digest}`, ...add, '--partial'], { now });
+    assert.equal(accepted.code, EXIT.ok, accepted.text);
+    const next = rootAt(reg, 'latest');
+    assert.equal(next.root.previous, live.digest);
+    assert.deepEqual(
+      next.root.datasets.domains.map((p) => p.manifest),
+      [thc.digest, remaining.digest],
+    );
+  }));
+
+test('promote: a valid expected root refuses a missing live root and malformed digests read nothing', () =>
+  inRegistry(async (reg, tmp) => {
+    const expected = sha('expected live root');
+    const now = '2026-10-29T09:00:00Z';
+    const add = ['--psl', PSL_TAG, '--add', 'obs:isc-new.20261022.0232f4df0831-d'];
+    for (const input of [expected.slice(0, -1), `${expected}a`, 'latest', `sha256:${'A'.repeat(64)}`, `${expected}\n`]) {
+      const malformed = await promote(reg, tmp, ['--expect-root', input, ...add], { now });
+      assert.equal(malformed.code, EXIT.usage, malformed.text);
+      assert.match(malformed.text, /--expect-root needs sha256:<64 lowercase hex digits>/);
+    }
+    const duplicate = await promote(reg, tmp, ['--expect-root', expected, '--expect-root', expected, ...add], { now });
+    assert.equal(duplicate.code, EXIT.usage, duplicate.text);
+    assert.match(duplicate.text, /--expect-root is given twice/);
+    assert.deepEqual(reg.w.requests, []);
+    assert.deepEqual(reg.calls, []);
+
+    reg.seedPsl();
+    const missing = await promote(reg, tmp, ['--expect-root', expected, ...add], { now });
+    assert.equal(missing.code, EXIT.fault, missing.text);
+    assert.equal(missing.err[0], `promote: root:latest changed: expected ${expected}, found no live root`);
+    assert.ok(!reg.w.requests.some((q) => q.url.includes('/obs/') || q.url.includes('/ref/')));
+    assert.deepEqual(verbs(reg), ['login', 'manifest fetch']);
+    assert.equal(reg.w.manifests.has('root:latest'), false);
+  }));
+
 test('promote: a tag that resolves to a different digest refuses before index reads or writes, including with --partial', () =>
   inRegistry(async (reg, tmp) => {
     reg.seedPsl();
