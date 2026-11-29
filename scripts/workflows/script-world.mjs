@@ -17,6 +17,7 @@
 //   scripts/state/advance.mjs   --now
 //   scripts/state/hours.mjs     --now --sources
 //   scripts/state/move.mjs, scripts/ghcr/push.mjs   nothing (the clock is JOIN_NOW)
+//   scripts/compact/ledger-basis.mjs   nothing
 //   scripts/root/promote.mjs    --sources
 // With JOIN_THC_RECORDINGS (the steps of ingest-thc.yml in
 // scripts/workflows/ingest-thc-scripts.test.mjs, DOM-029), the tree's own
@@ -48,6 +49,7 @@ const FIXTURE = {
   'scripts/state/hours.mjs': (now) => ['--now', now, '--sources', SOURCES],
   'scripts/state/move.mjs': () => [],
   'scripts/ghcr/push.mjs': () => [],
+  'scripts/compact/ledger-basis.mjs': () => [],
   'scripts/root/promote.mjs': () => ['--sources', SOURCES],
 };
 const THC = (dir) => ({

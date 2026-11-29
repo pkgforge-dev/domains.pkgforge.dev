@@ -102,11 +102,13 @@
 #             DOM-029's design) pushes nothing and writes no replacement: the
 #             live feed day stays.
 #   gather    joins the replacements and additions of the legs that wrote one.
-#   push      after assemble, in the group root-writer (ruling 18; rule 13 of
+#   push      after promotion, in the group root-writer (ruling 18; rule 13 of
 #             scripts/check-workflows.mjs): pushes each day's
 #             ledger-filter-YYYYMMDD, written once, when the day's domains pack
 #             verified and pushed in this run (its leg wrote a replacement) or
-#             was live before it. A filter is written once, so one built beside
+#             was live before it. It checks the admitted day packs and the
+#             earlier domains inputs against those used to build the filter.
+#             A filter is written once, so one built beside
 #             a pack that failed its checks would never be replaced. Then it
 #             moves ledger-delta under the state guard (scripts/state/move.mjs
 #             ledger-delta --onto): it reads the live delta inside root-writer
@@ -1018,11 +1020,11 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   # Ruling 18: every job that moves state runs in root-writer itself, ordered
-  # after day and assemble with needs (TODO/storage.md, DOM-023's Found of
+  # after admission with needs (TODO/storage.md, DOM-023's Found of
   # 2026-10-29T15:30Z). A day's filter waits on its domains pack's leg.
   push:
-    needs: [plan, day, assemble, gather]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.day.result == 'success' && needs.assemble.result != 'skipped' && needs.gather.result == 'success' }}
+    needs: [plan, day, assemble, gather, promote]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.day.result == 'success' && needs.assemble.result != 'skipped' && needs.gather.result == 'success' && (needs.promote.result == 'success' || (needs.promote.result == 'skipped' && needs.gather.outputs.add == '' && needs.gather.outputs.replace == '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
@@ -1057,7 +1059,18 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: day.*
-          path: ${{ runner.temp }}/days
+          path: ${{ runner.temp }}/day-download
+
+      # One match extracts directly into the download directory. Multiple
+      # matches extract in directories named for their artifacts.
+      - name: Check and normalize the day artifacts
+        timeout-minutes: 10
+        env:
+          DAY_MATRIX: ${{ needs.plan.outputs.days }}
+          ROOT_REF: ${{ needs.plan.outputs.root }}
+        run: |
+          set -euo pipefail
+          node scripts/compact/day-artifacts.mjs "$RUNNER_TEMP/day-download" "$RUNNER_TEMP/days" "$DAY_MATRIX" "$ROOT_REF"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1086,20 +1099,18 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
           LEDGER_TYPE: application/vnd.pkgforge.domains.state.v1
           HELD_DAYS: ${{ needs.gather.outputs.held_days }}
+          ROOT_REF: ${{ needs.plan.outputs.root }}
         run: |
           set -euo pipefail
           shopt -s nullglob
           newest=""
+          candidates=()
           for dir in "$RUNNER_TEMP"/days/day.*; do
-            if [ ! -f "$dir/ledger/filter.dlbf" ]; then
+            if [ "$(jq -r '.ledger.action // "none"' "$dir/day.json")" != write ]; then
               continue
             fi
             tag="$(jq -r .ledger.tag "$dir/day.json")"
             day="$(jq -r .day "$dir/day.json")"
-            if ! [[ "$tag" =~ ^ledger-filter-[0-9]{8}$ ]] || ! [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-              echo "::error::$dir/day.json names no ledger-filter-YYYYMMDD tag or no day"
-              exit 1
-            fi
             unit="domains-d-${day//-/}"
             if [[ " $HELD_DAYS " == *" ${day//-/} "* ]]; then
               echo "::warning::$tag is not pushed: its domains and exact feed day packs are held"
@@ -1109,20 +1120,30 @@ jobs:
               echo "::warning::$tag is not pushed: the leg of $unit wrote no replacement, so its pack did not verify and push in this run"
               continue
             fi
+            candidates+=("$dir/day.json")
+          done
+          checks="$RUNNER_TEMP/ledger-bases.tsv"
+          : > "$checks"
+          if [ "${#candidates[@]}" -gt 0 ]; then
+            (unset REGISTRY_TOKEN; node scripts/compact/ledger-basis.mjs "$ROOT_REF" "${candidates[@]}") > "$checks"
+          fi
+          while IFS=$'\t' read -r day tag sum basis bytes; do
+            dir="$RUNNER_TEMP/days/day.$day"
             created="$(date -u -d "$day + 1 day" +%Y-%m-%d)T00:00:00Z"
-            sum="$(sha256sum "$dir/ledger/filter.dlbf")"
             rc=0
             node scripts/ghcr/push.mjs state "$tag" --artifact-type "$LEDGER_TYPE" --created "$created" \
-              --annotation "dev.pkgforge.domains.sha256=${sum%% *}" --annotation "dev.pkgforge.domains.run=$GITHUB_RUN_ID" \
+              --annotation "dev.pkgforge.domains.sha256=${sum#sha256:}" --annotation "dev.pkgforge.domains.run=$GITHUB_RUN_ID" \
+              --annotation "dev.pkgforge.domains.ledger-basis=$basis" \
               "$dir/ledger/filter.dlbf:application/octet-stream" || rc=$?
             if [ "$rc" -ne 0 ]; then
               echo "::error::scripts/ghcr/push.mjs exited $rc for state:$tag (1 a fault, 2 could not run, 3 the tag holds another manifest, 4 not public, 70 an internal error)"
               exit "$rc"
             fi
+            (unset REGISTRY_TOKEN; node scripts/compact/ledger-basis.mjs verify-filter "$day" "$sum" "$bytes" "$basis")
             if [[ "$day" > "$newest" ]]; then
               newest="$day"
             fi
-          done
+          done < "$checks"
           echo "newest=$newest" >> "$GITHUB_OUTPUT"
 
       # The state guard of DOM-024 (scripts/state/move.mjs). The live

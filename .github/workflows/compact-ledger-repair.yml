@@ -1,0 +1,159 @@
+# Rebuild the filter on the current root when the exact domains and feed day
+# packs have already been admitted. The rebuild holds no writer lock. The
+# writer checks that the ledger basis still matches before publishing.
+name: Repair a daily ledger
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: The UTC day of the missing ledger filter, YYYY-MM-DD
+        required: true
+        type: string
+      domains-manifest:
+        description: The exact live domains day manifest, sha256 with its prefix
+        required: true
+        type: string
+      feed-manifest:
+        description: The exact live feed day manifest, sha256 with its prefix
+        required: true
+        type: string
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DAY: ${{ inputs.day }}
+  DOMAINS_MANIFEST: ${{ inputs.domains-manifest }}
+  FEED_MANIFEST: ${{ inputs.feed-manifest }}
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 270
+    permissions:
+      contents: read
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      root: ${{ steps.plan.outputs.root }}
+      basis: ${{ steps.plan.outputs.basis }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Link the workspace packages
+        timeout-minutes: 3
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Pin the live pair and ledger basis
+        id: plan
+        timeout-minutes: 15
+        run: node scripts/compact/repair-ledger.mjs plan "$DAY" "$DOMAINS_MANIFEST" "$FEED_MANIFEST" "$RUNNER_TEMP/repair"
+
+      - name: Rebuild the filter on the pinned root
+        if: steps.plan.outputs.action == 'build'
+        timeout-minutes: 240
+        env:
+          BUILD_ROOT: ${{ steps.plan.outputs.root }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/repair"
+          node scripts/compact/day.mjs --day "$DAY" --ref "$BUILD_ROOT" --out "$work/built" \
+            --filter "$work/live/filter.dlbf" --delta "$work/live/delta.dlbd"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.plan.outputs.action == 'build'
+        with:
+          name: ledger-repair
+          path: ${{ runner.temp }}/repair/built/
+          overwrite: true
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+
+  push:
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' && (needs.build.outputs.action == 'build' || needs.build.outputs.action == 'move') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: root-writer
+      queue: max
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Link the workspace packages
+        timeout-minutes: 3
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Install oras
+        run: |
+          set -euo pipefail
+          scripts/install-oras "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.build.outputs.action == 'build'
+        with:
+          name: ledger-repair
+          path: ${{ runner.temp }}/repair/built
+
+      - name: Recheck the live pair and state under root-writer
+        id: guard
+        timeout-minutes: 15
+        env:
+          BUILD_ROOT: ${{ needs.build.outputs.root }}
+          BUILD_BASIS: ${{ needs.build.outputs.basis }}
+        run: node scripts/compact/repair-ledger.mjs verify "$DAY" "$DOMAINS_MANIFEST" "$FEED_MANIFEST" "$RUNNER_TEMP/repair" "$BUILD_ROOT" "$BUILD_BASIS"
+
+      - name: Publish the rebuilt filter
+        if: steps.guard.outputs.action == 'build'
+        timeout-minutes: 20
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.guard.outputs.tag }}
+          CREATED: ${{ steps.guard.outputs.created }}
+          SHA256: ${{ steps.guard.outputs.sha256 }}
+          BASIS: ${{ steps.guard.outputs.basis }}
+        run: |
+          set -euo pipefail
+          node scripts/ghcr/push.mjs state "$TAG" --artifact-type application/vnd.pkgforge.domains.state.v1 --created "$CREATED" \
+            --annotation "dev.pkgforge.domains.sha256=$SHA256" --annotation "dev.pkgforge.domains.run=$GITHUB_RUN_ID" \
+            --annotation "dev.pkgforge.domains.ledger-basis=$BASIS" "$RUNNER_TEMP/repair/filter.dlbf:application/octet-stream"
+
+      - name: Read the published filter back anonymously
+        if: steps.guard.outputs.action == 'build'
+        timeout-minutes: 5
+        env:
+          SHA256: ${{ steps.guard.outputs.sha256 }}
+          BYTES: ${{ steps.guard.outputs.bytes }}
+          BASIS: ${{ steps.guard.outputs.basis }}
+        run: node scripts/compact/ledger-basis.mjs verify-filter "$DAY" "sha256:$SHA256" "$BYTES" "$BASIS"
+
+      - name: Rebase and move the live delta
+        if: ${{ steps.guard.outputs.action == 'build' || steps.guard.outputs.action == 'move' }}
+        timeout-minutes: 10
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: node scripts/state/move.mjs ledger-delta --onto "$RUNNER_TEMP/repair/filter.dlbf"

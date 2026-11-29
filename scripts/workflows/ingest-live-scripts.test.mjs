@@ -24,6 +24,7 @@
 //
 //   node scripts/test.mjs scripts/workflows --name "ingest-live scripts"
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,11 +33,13 @@ import { fileURLToPath } from 'node:url';
 import { BloomFilter, EPOCH_MS, hashKey } from '@domains/ledger';
 import { parseState } from '@domains/state';
 import { parse } from 'yaml';
+import { pack } from '../../packages/root/test/helpers.ts';
+import { DAY_FORMAT } from '../compact/day-artifacts.mjs';
 import { ROOT } from '../files.mjs';
-import { seedRoot } from '../ingest/fixture.mjs';
+import { PSL, seedRoot } from '../ingest/fixture.mjs';
 import { BASH, JQ, runStep, stepScript } from '../lib/workflow-step.mjs';
 import { ACTOR, registry, TOKEN } from '../root/fixture.mjs';
-import { readWorld, saveWorld } from './script-world.mjs';
+import { loadWorld, readWorld, saveWorld } from './script-world.mjs';
 
 const WORKFLOWS = join(ROOT, '.github', 'workflows');
 const LIVE = join(WORKFLOWS, 'ingest-live.yml');
@@ -250,19 +253,39 @@ test('ingest-live scripts: after a compaction moves ledger-delta onto its filter
   const first = liveRun(w, NOW1, 'run1', 'oi-cs');
   assert.equal(first.promote?.status, 0, first.promote?.text ?? first.move.text);
 
-  // The job push of compact-daily.yml, for the day 2026-10-29: its filter
-  // pushed once (push.mjs), then ledger-delta moved onto it (move.mjs --onto).
-  const daily = w.job('daily-push');
+  // The daily writer sees the admitted day pair. Its outputs are installed
+  // in the ingest fixture without filling the hole its root has to exercise.
+  const dailyWorld = world(t);
+  const daily = dailyWorld.job('daily-push');
+  const domains = pack('domains', 'd', '2026-10-29T00:00:00Z', { sources: ['oi-cs'], psl: PSL });
+  const feed = pack('feed', 'd', '2026-10-29T00:00:00Z', { sources: ['oi-cs'], psl: PSL });
+  let root;
+  seed(dailyWorld.file, (reg) => {
+    root = seedRoot(reg, { add: [domains, feed] }).digest;
+  });
   const dayDir = join(daily, 'days', 'day.2026-10-29');
   mkdirSync(join(dayDir, 'ledger'), { recursive: true });
-  writeFileSync(join(dayDir, 'day.json'), JSON.stringify({ day: '2026-10-29', ledger: { tag: 'ledger-filter-20261029' } }));
   const filter = BloomFilter.forKeys(10, { asOf: (Date.parse('2026-10-30T00:00:00Z') - EPOCH_MS) / 1000 });
   filter.add(hashKey('com.synthetic-old'));
-  writeFileSync(join(dayDir, 'ledger', 'filter.dlbf'), filter.encode());
-  const filters = w.step(DAILY, 'filters', { REGISTRY_TOKEN: TOKEN, HELD_DAYS: '' }, { temp: daily, now: NOW2 });
+  const bytes = filter.encode();
+  const built = (p) => ({ action: 'present', tag: p.pack.tag, manifest: p.pack.manifest });
+  writeFileSync(
+    join(dayDir, 'day.json'),
+    JSON.stringify({
+      format: DAY_FORMAT,
+      day: '2026-10-29',
+      root,
+      domains: built(domains),
+      feed: built(feed),
+      ledger: { action: 'write', tag: 'ledger-filter-20261029', filter: `sha256:${createHash('sha256').update(bytes).digest('hex')}`, bytes: bytes.length },
+    }),
+  );
+  writeFileSync(join(dayDir, 'ledger', 'filter.dlbf'), bytes);
+  const filters = dailyWorld.step(DAILY, 'filters', { REGISTRY_TOKEN: TOKEN, HELD_DAYS: '', ROOT_REF: root }, { temp: daily, now: NOW2 });
   assert.equal(filters.status, 0, filters.text);
+  assert.match(filters.text, /holds the expected filter and ledger basis, read back with no credential/);
   assert.equal(filters.outputs.newest, '2026-10-29');
-  const delta = w.step(DAILY, 'delta', { REGISTRY_TOKEN: TOKEN, NEWEST: filters.outputs.newest }, { temp: daily, now: NOW2 });
+  const delta = dailyWorld.step(DAILY, 'delta', { REGISTRY_TOKEN: TOKEN, NEWEST: filters.outputs.newest }, { temp: daily, now: NOW2 });
   assert.equal(delta.status, 0, delta.text);
   assert.ok(delta.lines.includes('started state:ledger-delta empty, paired with state:ledger-filter-20261029'), delta.text);
   assert.ok(
@@ -270,12 +293,24 @@ test('ingest-live scripts: after a compaction moves ledger-delta onto its filter
     delta.text,
   );
   // Moved again onto the same filter, the delta is present: nothing moves.
-  const again = w.step(DAILY, 'delta', { REGISTRY_TOKEN: TOKEN, NEWEST: filters.outputs.newest }, { temp: daily, now: NOW2 });
+  const again = dailyWorld.step(DAILY, 'delta', { REGISTRY_TOKEN: TOKEN, NEWEST: filters.outputs.newest }, { temp: daily, now: NOW2 });
   assert.equal(again.status, 0, again.text);
   assert.ok(
     again.lines.some((l) => /^present state:ledger-delta sha256:[0-9a-f]{64}: it pairs with state:ledger-filter-20261029 already$/.test(l)),
     again.text,
   );
+  const published = readWorld(dailyWorld.file);
+  seed(w.file, (reg) => {
+    loadWorld(reg, w.file);
+    for (const [key, manifest] of published.manifests) {
+      if (!key.startsWith('state:')) continue;
+      reg.w.manifests.set(key, manifest);
+      for (const { digest } of JSON.parse(manifest).layers) {
+        reg.w.blobs.set(`state@${digest}`, true);
+        reg.bytes.set(digest, published.bytes.get(digest));
+      }
+    }
+  });
 
   // The second run, every lane.
   const r = liveRun(w, NOW2, 'run2');

@@ -77,6 +77,12 @@ node() {
     scripts/ghcr/tags.mjs) if [ -f "$STUB/tags.txt" ]; then cat "$STUB/tags.txt"; fi; stub_rc "$STUB/tags.rc" ;;
     scripts/compact/assemble.mjs) cat "$STUB/assemble.txt"; stub_rc "$STUB/assemble.rc" ;;
     scripts/compact/day.mjs) if [ -f "$STUB/day.txt" ]; then cat "$STUB/day.txt"; fi; stub_rc "$STUB/day.rc" ;;
+    scripts/compact/ledger-basis.mjs)
+      [ -z "\${REGISTRY_TOKEN:-}" ] || return 99
+      if [ "$1" = verify-filter ]; then stub_rc "$STUB/filter-public.rc"; return "$?"; fi
+      shift
+      stub_rc "$STUB/basis.rc" || return "$?"
+      jq -r '[.day, .ledger.tag, .ledger.filter, .root, .ledger.bytes] | @tsv' "$@" ;;
     scripts/verify-pack.mjs) stub_rc "$STUB/verify.rc" ;;
     scripts/ghcr/push.mjs) stub_rc "$STUB/push.rc" ;;
     scripts/state/move.mjs) stub_rc "$STUB/move.rc" ;;
@@ -553,17 +559,22 @@ test('workflow shell: verify names every check to compare, time for a feed pack 
 // The daily push step over `days`, each { day, planned, replaced }: its
 // domains unit is planned this run when `planned`, and its leg wrote its
 // replacement when `replaced`. `rc` is the exit of every push.mjs call.
-function pushFiltersOf(days, rc = 0, heldDays = '') {
+function pushFiltersOf(days, rc = 0, heldDays = '', basisRc = 0, publicRc = 0) {
   const files = {};
+  const root = `sha256:${hex('a')}`;
   for (const { day, planned, replaced } of days) {
     const compact = day.replaceAll('-', '');
     files[`runner/days/day.${day}/ledger/filter.dlbf`] = 'filter';
     files[`runner/days/day.${day}/ledger/delta.dlbd`] = 'delta';
-    files[`runner/days/day.${day}/day.json`] = JSON.stringify({ day, ledger: { tag: `ledger-filter-${compact}` } });
+    files[`runner/days/day.${day}/day.json`] = JSON.stringify({ day, root, ledger: { action: 'write', tag: `ledger-filter-${compact}`, filter: `sha256:${hex('f')}`, bytes: 6 } });
     if (planned) files[`runner/plans/domains-d-${compact}.json`] = planJson('domains', `domains-d-${compact}`, `${day}T00:00:00Z`);
     if (replaced) files[`runner/replace/domains-d-${compact}.txt`] = `replace names:x=names:domains-d-${compact}\n`;
   }
-  return runStep('compact-daily.yml', 'push', 'Push the ledger filters', { env: { REGISTRY_TOKEN: 'none', HELD_DAYS: heldDays }, files, stub: rc === 0 ? {} : { 'push.rc': String(rc) } });
+  return runStep('compact-daily.yml', 'push', 'Push the ledger filters', {
+    env: { REGISTRY_TOKEN: 'none', HELD_DAYS: heldDays, ROOT_REF: root },
+    files,
+    stub: { 'push.rc': String(rc), 'basis.rc': String(basisRc), 'filter-public.rc': String(publicRc) },
+  });
 }
 const pushFilters = (planned, replaced) => pushFiltersOf([{ day: DAY, planned, replaced }]);
 const pushed = (r, tag = 'ledger-filter-20261026') => r.calls.some((c) => c.startsWith(`node scripts/ghcr/push.mjs state ${tag} `));
@@ -576,9 +587,37 @@ test("workflow shell: a day's ledger filter is pushed once its domains pack veri
   assert.equal(failed.output.newest, '', 'no filter pushed: no delta moves');
   assert.ok(pushed(done), done.calls.join('\n'));
   assert.equal(done.output.newest, DAY);
+  assert.match(
+    done.calls.find((c) => c.startsWith('node scripts/ghcr/push.mjs')),
+    /--annotation dev\.pkgforge\.domains\.ledger-basis=sha256:[a-f0-9]{64}/,
+  );
   assert.ok(pushed(live), 'a domains day live before the run');
   assert.equal(live.output.newest, DAY);
   assert.equal(done.output.moves, undefined, 'the step counts no delta files');
+});
+
+test('workflow shell: a refused basis check prevents every selected filter write', opts, async () => {
+  const result = await pushFiltersOf(
+    [
+      { day: '2026-10-25', planned: true, replaced: true },
+      { day: DAY, planned: true, replaced: true },
+    ],
+    0,
+    '',
+    1,
+  );
+  assert.equal(result.status, 1, result.text);
+  assert.equal(result.output.newest, undefined);
+  assert.equal(result.calls.length, 1);
+  assert.match(result.calls[0], /^node scripts\/compact\/ledger-basis\.mjs .*day\.2026-10-25\/day\.json .*day\.2026-10-26\/day\.json$/);
+});
+
+test('workflow shell: a filter that fails anonymous read-back cannot authorize the delta move', opts, async () => {
+  const result = await pushFiltersOf([{ day: DAY, planned: true, replaced: true }], 0, '', 0, 1);
+  assert.equal(result.status, 1, result.text);
+  assert.ok(pushed(result), result.calls.join('\n'));
+  assert.match(result.calls.at(-1), /ledger-basis\.mjs verify-filter 2026-10-26 /);
+  assert.equal(result.output.newest, undefined);
 });
 
 test('workflow shell: newest is the latest day whose filter push exited 0, and a push that fails writes no newest', opts, async () => {
@@ -704,10 +743,18 @@ test('workflow shell: the job and step conditions keep the order plan, verify, p
     assert.equal(jobs.gather.needs, 'assemble', file);
   }
   const { push } = workflow('compact-daily.yml').jobs;
-  assert.deepEqual(push.needs, ['plan', 'day', 'assemble', 'gather']);
+  assert.deepEqual(push.needs, ['plan', 'day', 'assemble', 'gather', 'promote']);
   for (const c of [MAIN, "needs.day.result == 'success'", "needs.assemble.result != 'skipped'", "needs.gather.result == 'success'"]) assert.ok(conds(push.if).includes(c), `push: ${c}`);
+  assert.ok(conds(push.if).includes("needs.promote.result == 'success' || (needs.promote.result == 'skipped' && needs.gather.outputs.add == '' && needs.gather.outputs.replace == '')"));
   // The delta moves after the filters, in the same job, and only when a filter was pushed or present.
   const names = push.steps.map((s) => s.name);
+  const download = push.steps.find((s) => s.with?.pattern === 'day.*');
+  const normalize = push.steps.find((s) => s.name === 'Check and normalize the day artifacts');
+  assert.equal(download.with.path, '${{ runner.temp }}/day-download');
+  assert.ok(push.steps.indexOf(download) < push.steps.indexOf(normalize));
+  assert.ok(names.indexOf(normalize.name) < names.indexOf('Push the ledger filters'));
+  assert.deepEqual(normalize.env, { DAY_MATRIX: '${{ needs.plan.outputs.days }}', ROOT_REF: '${{ needs.plan.outputs.root }}' });
+  assert.match(normalize.run, /node scripts\/compact\/day-artifacts\.mjs "\$RUNNER_TEMP\/day-download" "\$RUNNER_TEMP\/days"/);
   assert.deepEqual(
     names.filter((n) => /ledger/.test(n ?? '')),
     ['Push the ledger filters', 'Move ledger-delta'],

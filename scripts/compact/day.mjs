@@ -182,7 +182,7 @@ import {
 } from '@domains/compact';
 import { DirPartsSink, fileDigest, openCopy, titlesOf } from '@domains/compact/node';
 import { FeedError } from '@domains/feed';
-import { checkRef, GhcrError, LATEST, LayoutError, LEDGER_DELTA_TAG, MANIFEST_LIMIT_BYTES, NAMESPACE, packageOfDataset } from '@domains/ghcr';
+import { checkRef, GhcrError, LATEST, LayoutError, LEDGER_DELTA_TAG, MANIFEST_LIMIT_BYTES, NAMESPACE, packageOfDataset, repoOf } from '@domains/ghcr';
 import { FILTER_HEADER_BYTES, LedgerError } from '@domains/ledger';
 import { DOMAINS_CODEC, FEED_CODEC, IDX_TITLE, mergePacks, PackError, TIME_IDX_TITLE, VERIFY_ANNOTATIONS } from '@domains/pack';
 import { nodeCompress, writerId } from '@domains/pack/node';
@@ -192,12 +192,13 @@ import { parseArgs } from '../lib/args.mjs';
 import { Fault } from '../root/lib.mjs';
 import { LEDGER_MAX_BYTES } from '../state/lib.mjs';
 import { DEFAULT_SOURCES } from '../verify-pack.mjs';
+import { DAY_FORMAT } from './day-artifacts.mjs';
 import { bitsOf, FACTS_CONCURRENCY, factsBytes, factsLayerOf, factsTableOf, mapAtMost, registryOf } from './hour.mjs';
 import { buildTags, checkOutDir, decideRebuild, freshDir, lostBlob, onOutput, rootOf, writeOut } from './plan.mjs';
 import { openInputs, UsageError } from './range.mjs';
 
 export const EXIT = Object.freeze({ ok: 0, fault: 1, usage: 2, wait: 3, private: 4, internal: 70 });
-export const DAY_FORMAT = 'domains.compact-day.v1';
+export { DAY_FORMAT };
 const USAGE =
   'usage: node scripts/compact/day.mjs --day YYYY-MM-DD --out DIR (--filter FILE --delta FILE | --first-ledger | --no-ledger) [--root FILE | --ref REF] [--inputs DIR] [--sources FILE] [--tags FILE] [--rebuild domains,feed] [--run ID] [--records-per-block N] [--page-entries N]';
 const VALUED = ['day', 'out', 'filter', 'delta', 'root', 'ref', 'inputs', 'sources', 'tags', 'rebuild', 'run', 'records-per-block', 'page-entries'];
@@ -278,6 +279,18 @@ async function tagsOf(args, pkg, reader, deps) {
     return list;
   }
   return buildTags(pkg, 'day', reader, deps);
+}
+
+async function advertisedBuildDigest(args, pkg, tag, reader, deps, expectedSha) {
+  // --tags is the offline replay seam. The production workflow reads the
+  // exact manifest to pin a pre-existing build before it can publish state.
+  if (args.tags !== undefined) return null;
+  const repo = repoOf(pkg);
+  const manifest = await readPaused(`the manifest of ${pkg}:${tag}`, () => reader.getManifest(repo, tag, { maxBytes: MANIFEST_LIMIT_BYTES }), deps);
+  if (expectedSha !== undefined && manifest.json.annotations?.[VERIFY_ANNOTATIONS.sha256] !== expectedSha) {
+    throw new Fault(`${pkg}:${tag} does not hold the rebuilt key copy ${expectedSha}`);
+  }
+  return manifest.digest;
 }
 
 // The manifest of the pack `p` the root names: DIR/<tag>/manifest.json with
@@ -564,7 +577,8 @@ async function dayJob(
       if (decision.action === 'present') {
         const held = first.action === 'present' ? '' : `it holds the bytes of this rebuild, sha256 ${merged.sha256}, and `;
         out(`present names:${decision.tag} (${decision.builds.join(', ')}): ${held}the root does not name it yet; its records are merged again for the join, and nothing of it is written`);
-        report.domains = { action: 'present', tag: decision.tag, manifest: null, replaces: dPlan.replaces };
+        const manifest = await advertisedBuildDigest(args, 'names', decision.tag, reader, deps, merged.sha256);
+        report.domains = { action: 'present', tag: decision.tag, manifest, replaces: dPlan.replaces, sha256: merged.sha256 };
       } else {
         // The merge of the segments' facts, the pack's own layer facts.json
         // (docs/format.md section 19): a pack of no fact carries none.
@@ -620,7 +634,8 @@ async function dayJob(
       const held = first.action === 'present' || dayPack === null ? [] : await quarantinedInputsOf(dayPack, io);
       if (first.action === 'present') {
         out(`present feed:${first.tag} (${first.builds.join(', ')}): nothing is written`);
-        report.feed = { action: 'present', tag: first.tag, manifest: null, replaces: fPlan.replaces };
+        const manifest = await advertisedBuildDigest(args, 'feed', first.tag, reader, deps);
+        report.feed = { action: 'present', tag: first.tag, manifest, replaces: fPlan.replaces };
       } else if (held.length > 0) {
         const tag = liveFeed?.tag ?? fPlan.tag;
         out(
@@ -661,7 +676,8 @@ async function dayJob(
         const decision = await decideRebuild(first, 'feed', 'd', day.start, tags, built.summary.sha256, reader, deps, matches);
         if (decision.action === 'present') {
           out(`present feed:${decision.tag} (${decision.builds.join(', ')}): it holds the bytes of this rebuild, sha256 ${built.summary.sha256}; no index, manifest or blobs.json of it is written`);
-          report.feed = { action: 'present', tag: decision.tag, manifest: null, replaces: fPlan.replaces };
+          const manifest = await advertisedBuildDigest(args, 'feed', decision.tag, reader, deps, built.summary.sha256);
+          report.feed = { action: 'present', tag: decision.tag, manifest, replaces: fPlan.replaces, sha256: built.summary.sha256 };
         } else {
           writeOut(join(dir, IDX_TITLE), built.summary.idx, 'day');
           writeOut(join(dir, TIME_IDX_TITLE), built.time.idx, 'day');
