@@ -21,7 +21,7 @@ the only one.
 | candidate gate | 2026-11-27T08:41:43Z, exit 0 on `61ae27216cc4`, 2,226 tests passed, 3 Windows skips, 199 files |
 | reconciled gate | `npm run gate`, with Node v26.13.0 and the rebased lockfile. The exact passing tree is in `.tmp/gate-passes.jsonl`. |
 
-**63 items. 28 open, 5 partial, 0 blocked, 30 done.**
+**63 items. 27 open, 6 partial, 0 blocked, 30 done.**
 
 ## What this session did
 
@@ -38,8 +38,9 @@ the only one.
 - Verified the scheduled November 28 domains and feed pair in anonymous root 1342. The hosted build step took 2 h 6 min 16 s and produced a 601,491,108 B filter. The state publisher missed the flattened single artifact. The guarded candidate matched the hosted pack manifests and refused the filter against the five earlier ISC inputs added after planning. Hosted repair from a current basis remains due (DOM-023 and DOM-029). [Daily run 46213736703](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46213736703/attempts/1)
 - Closed DOM-031 after public GHCR fallback for root 1280, an independently verified R2 fill and public R2 acceptance for root 1307. The fixed first-day bucket window spans both cache builds and administrative calls. It recorded 19 estimated Class A and 25 estimated Class B requests, with 1,494,366 bytes across four objects at the latest storage point.
 - Rechecked the zone's version 24 rate-limit ruleset and confirmed the operator's host exclusion. DOM-062's public warm proof returned 6,000 healthy HTTP 200s at 100 requests per second, zero 429s or missed slots, and p95 latency of 15 ms. The read-only preflight verified Worker root 1281 against anonymous GHCR.
-- Built the dormant `oi-cs` adapter and verified its original 214-message Snappy replay in Node and workerd. The ordinary runner verified both indexed segments and their shared raw bytes. Independent regressions now verify that bootstrap retries retain the original offset and that broker-proven quiet windows move only the private cursor. Live drain, recovery and coverage proof remain due (DOM-036).
+- Built the dormant `oi-cs` adapter and verified its original 214-message Snappy replay in Node and workerd. The ordinary runner verified both indexed segments and prepared their shared raw lane object. Its `--no-push` summary reports raw preparation separately from segment verification. Independent regressions verify the bootstrap offset and broker-proven quiet windows. Live drain, recovery and coverage proof remain due (DOM-036).
 - Published the November 26 WhoisDS path capture and its payload anchor on `fa95240`. A same-digest hosted resume skipped the source stage and returned the same receipt. Independent anonymous reads verified both manifests, the 588,935 B ZIP and the decoded payload identity (DOM-028). [Capture](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233331044/attempts/1) and [resume](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233486211/attempts/1).
+- Built the dormant names-tile diagnostic and replayed three original gzip captures under Chrome v3 list 98.9 in Node and workerd. The source registry records all three operators. Tile coverage and root admission await the cursor, publication and hosted proofs in DOM-037.
 
 ## What is in progress
 
@@ -50,6 +51,7 @@ the only one.
 | DOM-027 | exact feed and ledger reconciliation for the admitted ISC inputs |
 | DOM-028 | indexed WhoisDS day attribution and the Cenk and Hagezi rolling-source evidence |
 | DOM-036 | the bounded cross-window sample, hosted drain and recovery, and root and public provenance proof before lane activation |
+| DOM-037 | closed source windows and cursor ownership, verified raw and partner segments, hosted drain, and root and public proof before lane activation |
 
 DOM-046 is open and waits on DOM-047 and DOM-058 (ruling 10).
 

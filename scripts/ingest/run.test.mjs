@@ -461,7 +461,7 @@ test('run: --no-push verifies, pushes nothing and needs no token; a push with no
     const out = join(tmp, 'out');
     const r = await call(main, argsOf('fixture-stream', out, ['--state', state, '--psl', PSL_FILE, '--no-push']), { reg, now: NOW, env: {} });
     assert.equal(r.code, EXIT.ok, r.text);
-    assert.equal(r.out.at(-1), 'no push: --no-push; 4 segment(s) and 2 raw object(s) verified');
+    assert.equal(r.out.at(-1), 'no push: --no-push; 4 segment(s) verified and 2 raw lane object(s) prepared locally');
     assert.deepEqual(reg.calls, []);
     assert.equal(existsSync(join(out, 'proposals')), false);
     const none = join(tmp, 'none');
@@ -556,7 +556,7 @@ test('run: the production defaults run an adapter from the command line with --n
     const lines = r.stdout.trimEnd().split('\n');
     assert.equal(lines[0], `cursor fixture-file none (${state})`);
     assert.equal(lines[1], `psl ${PSL} (${PSL_FILE})`);
-    assert.equal(lines.at(-1), 'no push: --no-push; 2 segment(s) and 0 raw object(s) verified');
+    assert.equal(lines.at(-1), 'no push: --no-push; 2 segment(s) verified and 0 raw lane object(s) prepared locally');
   }));
 
 test('run: a day file is one layer of at most FILE_RAW_BYTES (2 GiB, D27 of DOM-029), the raw lane parts stay at RAW_PART_BYTES, and a larger file is raw-size', () =>

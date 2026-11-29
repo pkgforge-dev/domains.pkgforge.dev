@@ -88,7 +88,7 @@
 //   stats ID <canonical stats JSON>    (one line, as a fault's; once a run whose result held)
 //   proposal FILE segments N raw N history N cursor moved|kept
 //   no proposal: no segment was written and the cursor did not move   (and the run declared no gap)
-//   no push: --no-push; N segment(s) and N raw object(s) verified
+//   no push: --no-push; N segment(s) verified and N raw lane object(s) prepared locally
 // Exit codes: 0 ran (a proposal or none) · 1 a fault (a contract fault, a
 // verdict other than ok or quarantine, a push that failed or found another
 // manifest under its tag, adapter errors) · 2 could not run (usage, no such
@@ -549,7 +549,7 @@ async function runJob(argv, deps) {
     }
     const faults = result.errors.length > 0 ? EXIT.fault : EXIT.ok;
     if (!args.push) {
-      d.out(`no push: --no-push; ${verified.length} segment(s) and ${writer.raws.length} raw object(s) verified`);
+      d.out(`no push: --no-push; ${verified.length} segment(s) verified and ${writer.raws.length} raw lane object(s) prepared locally`);
       return faults;
     }
 

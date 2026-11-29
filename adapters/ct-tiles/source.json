@@ -1,0 +1,50 @@
+{
+  "format": "domains.source.v1",
+  "sources": [
+    {
+      "id": "ct-le",
+      "bit": 5,
+      "family": "ct",
+      "datasets": ["names", "domains"],
+      "precision": "second",
+      "kind": "ct_name",
+      "basis": ["ct-first"],
+      "cadence": "PT30M",
+      "band": { "metric": "count", "min": 0.5, "max": 2, "relative": true },
+      "urls": ["https://www.gstatic.com/ct/log_list/v3/log_list.json"],
+      "retention": "unknown",
+      "parser": "ct-tiles/1",
+      "failure_modes": ["The pinned list or tile fails validation. The diagnostic stops and reports the fault."]
+    },
+    {
+      "id": "ct-geomys",
+      "bit": 6,
+      "family": "ct",
+      "datasets": ["names", "domains"],
+      "precision": "second",
+      "kind": "ct_name",
+      "basis": ["ct-first"],
+      "cadence": "PT30M",
+      "band": { "metric": "count", "min": 0.5, "max": 2, "relative": true },
+      "urls": ["https://www.gstatic.com/ct/log_list/v3/log_list.json"],
+      "retention": "unknown",
+      "parser": "ct-tiles/1",
+      "failure_modes": ["The monitoring host can answer HTTP 429. The diagnostic reports the status and ends the request."]
+    },
+    {
+      "id": "ct-ipng",
+      "bit": 7,
+      "family": "ct",
+      "datasets": ["names", "domains"],
+      "precision": "second",
+      "kind": "ct_name",
+      "basis": ["ct-first"],
+      "cadence": "PT30M",
+      "band": { "metric": "count", "min": 0.5, "max": 2, "relative": true },
+      "urls": ["https://www.gstatic.com/ct/log_list/v3/log_list.json"],
+      "retention": "unknown",
+      "parser": "ct-tiles/1",
+      "failure_modes": ["The monitoring host can answer HTTP 404 for an unavailable tile. The diagnostic reports the status and ends the request."]
+    }
+  ]
+}

@@ -72,7 +72,7 @@ test('sources build: with no adapters it writes a registry of no source, and --c
   assert.equal(run(['--check', '--root', dir]).status, 0);
 });
 
-test("sources build: this checkout's registry holds the THC, OpenINTEL and ISC definitions in bit order", () => {
+test("sources build: this checkout's registry holds the THC, OpenINTEL, names tile and ISC definitions in bit order", () => {
   const json = JSON.parse(readFileSync(join(ROOT, 'config', 'sources.json'), 'utf8'));
   assert.deepEqual(
     json.sources.map((s) => [s.id, s.bit, s.adapter, s.datasets, s.precision]),
@@ -82,15 +82,21 @@ test("sources build: this checkout's registry holds the THC, OpenINTEL and ISC d
       ['oi-nrd-fqdn', 2, 'oi-nrd', ['names'], 'second'],
       ['oi-nrd-confirmed', 3, 'oi-nrd', ['domains'], 'second'],
       ['oi-cs', 4, 'oi-cs', ['names', 'domains'], 'second'],
+      ['ct-le', 5, 'ct-tiles', ['names', 'domains'], 'second'],
+      ['ct-geomys', 6, 'ct-tiles', ['names', 'domains'], 'second'],
+      ['ct-ipng', 7, 'ct-tiles', ['names', 'domains'], 'second'],
       ['isc-new', 8, 'isc-new', ['domains'], 'day'],
     ],
   );
   const cs = json.sources.find((source) => source.id === 'oi-cs');
   assert.deepEqual([cs.family, cs.kind, cs.basis, cs.parser], ['ct', 'ct_name', ['ct-first'], 'oi-cs/1']);
+  for (const source of json.sources.filter((s) => s.adapter === 'ct-tiles')) {
+    assert.deepEqual([source.family, source.kind, source.basis, source.parser], ['ct', 'ct_name', ['ct-first'], 'ct-tiles/1']);
+  }
   const isc = json.sources.find((source) => source.id === 'isc-new');
   assert.deepEqual([isc.family, isc.kind, isc.basis, isc.parser], ['isc', 'claimed_new', ['nrd-list'], 'isc-new/1']);
   const r = run(['--check']);
-  assert.match(r.stdout, /^sources 6 adapters 4$/m);
+  assert.match(r.stdout, /^sources 9 adapters 5$/m);
 });
 
 test('sources build: an adapter is written in, and --check fails once its source.json changes or the registry is absent', () => {

@@ -1440,7 +1440,7 @@ Evidence tags. MEASURED names the command and the UTC time. READ names the URL o
 
 ## DOM-037 — ct-tiles: names tiles of Let's Encrypt, Geomys and IPng
 
-- **Status:** open
+- **Status:** partial
 - **Priority:** P1
 - **Effort:** L
 - **Source:** design A section 3.1 (M7, M9, M10), design B section 2.4 item 9, ct.md section 4; DOM-011's measurements.
@@ -1469,7 +1469,7 @@ Evidence tags. MEASURED names the command and the UTC time. READ names the URL o
 - **Depends on:** DOM-011, DOM-016, DOM-017, DOM-024
 - **Prove:** `node scripts/test.mjs adapters/ct-tiles` passes.
   - After the live run: `node scripts/ghcr/tags.mjs obs --prefix ct-le. --min 1`, `node scripts/ghcr/tags.mjs obs --prefix ct-geomys. --min 1` and `node scripts/ghcr/tags.mjs obs --prefix ct-ipng. --min 1` each exit 0, and the same three with the prefixes `raw-ct-le.`, `raw-ct-geomys.` and `raw-ct-ipng.` exit 0 for the raw lane. The tool follows the registry's `Link` pages (DOM-019), so the check holds past 1,000 tags.
-  - `node scripts/ingest/run.mjs --source ct-geomys --dry-run --max-tiles 50` prints 50 tiles read with status 200 and no 429.
+  - The hosted Prove reads a bounded batch of 50 Geomys tiles. It records HTTP 200 for all 50 tiles and zero 429 responses. The diagnostic reads one explicit tile per invocation. The batch command belongs with the source-window reader.
 - **Found 2026-10-28T23:38Z (DOM-011):** one local round of DOM-011 at 2026-10-28T15:46:31Z found names tiles at tile 0 and the tail on HARICA Selene, Microsec Eszigno and Geomys Trastevere. All three are qualified logs that this entry's list does not name. Google's tiled logs (ParcelYard, PlumbersArms) and TrustAsia Luoshu2027 answered 404 there. The reliable set comes from DOM-011's 24-hour result.
 - **Found 2026-10-30T02:25Z (DOM-011's 24-hour result, which replaces the M10 figures of the Premise):** the measurement ran from 2026-10-28T23:43Z to 2026-10-29T23:43Z, 55 rounds; the record is `docs/research/measure/DOM-011/result.json`.
   - **The reliable set is 12 logs.** It is Sycamore, Willow, Tuscolo and Gouda, each in its 2026h2, 2027h1 and 2027h2 shards. Each is in state usable, and its checkpoint and tail answered 200 in every round.
@@ -1480,6 +1480,16 @@ Evidence tags. MEASURED names the command and the UTC time. READ names the URL o
   - **Overlap.** In three windows on 2026-10-28, THC's day held 91.3% to 94.2% of the four-log union, and Kafka's window held 38.8% to 53.3%. So the tiles add 5.8% to 8.7% names that no other source here carries that day. That makes them a source, not only a fresher copy.
 - **Decision 2026-10-30T08:30Z (ruling 20; found and recommended by DOM-023's build of the hour and the day):** each run writes a `domains` segment per operator beside its `names` segment, as DOM-029 does for THC, and the Segment bullet's `domains` pack is that segment. `scripts/compact/hour.mjs` leaves a names segment out of the hour pack of `feed`, and the day plan of `domains` takes the domains segments themselves. So a source with no domains segment gives no `domains` record and no `feed` row. `docs/architecture.md` does not settle this. The alternative lost: an hour job that folds names segments into a `domains` hour pack, whose domains would reach no `domains` pack, so the day's exact join would take back every such row.
 - **Found 2026-11-01T05:24Z (ruling 27, a run of 30 minutes):** the operator's ruling 27 of 2026-11-01 sets the chain's interval to 30 minutes, so the raw object of one operator, one a run in the Raw lane bullet, holds 30 minutes of tiles: about 37 MB a run for the reliable set at the 1.77 GB a day of the Found of 2026-10-30T02:25Z, in place of the Raw lane bullet's "about 10 MB a 10-minute run", and about 5,500 tiles a run at its 3.0 tiles a second [E].
+- **Found 2026-11-29T06:36Z:** an anonymous read of `ref:ctlogs-073e0f144677` matched the 69,865 B Chrome v3 list 98.9. The manifest digest is `sha256:749b584942def3d7eb97c3b8f84f556276b5d204535929649f251814ba3877bb`. The list SHA-256 is `073e0f144677b7a65bb05788b0d6f29a70c10d23b9b42dec5dcf410a7dc293ad`. The diagnostic requires the full SHA-256 and selects a canonical log ID, an exact monitoring URL and a tile coordinate. The Chrome interval describes certificate expiry. The decoder uses each row's `Timestamp` for observations. The monitoring response establishes tile availability.
+- **Built 2026-11-29 (dormant transport):** `scripts/ingest/ct-tiles.mjs` reads one explicit tile through a bounded Node HTTPS request or a sealed HTTP recording. Each fixture preserves the original gzip body from a bounded public GET. Node 26.13.0 and workerd replayed all three fixtures and returned identical records and wire bytes. The workerd replay made zero outbound calls. The Node HTTPS loopback check covered Content-Length, chunked transfer, redirects, size caps, a stalled body and an untrusted certificate.
+
+  | Full tile | Entries | Wire bytes | Wire SHA-256 |
+  | --- | ---: | ---: | --- |
+  | Sycamore2027h1, 5972163 | 256 | 6022 | `9406221817ff793dcc1d6995844c1278bc777b7b934b21ea9079e7d7aeda736f` |
+  | Tuscolo2027h1, 3429226 | 256 | 6417 | `6fdf43ee34cb2c831de22bb91c3afb7478a4e682c19782106311279f10096018` |
+  | Gouda2027h1, 2311061 | 256 | 6180 | `54b5aac40777e00e3f9d1af74992c2cd1467b971a688d2cb7445b3c81c822c9a` |
+
+- **Remaining:** settle the source windows and resumable per-log cursor. Verify each original raw member and both segment partners by digest, including after an interrupted push. Prove hosted drain, recovery, state adoption, root admission and public provenance. `config/lanes.json` keeps the tiles lane empty during this stage. An ordinary root refresh can include the operator registry entries as source metadata. Tile coverage requires verified packs and admission.
 
 ## DOM-042 — Mirror THC's monthly database into GHCR
 

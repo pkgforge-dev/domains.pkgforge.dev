@@ -108,7 +108,7 @@ test('oi-nrd run: every segment verifies ok under the required checks, and the s
       assert.equal(stats[`${t.source}.windows`], 1, t.source);
       assert.equal(stats[`${t.source}.lag`], recorded.topics[t.topic].stop - recorded.topics[t.topic].edge, t.source);
     }
-    assert.equal(r.out.at(-1), 'no push: --no-push; 3 segment(s) and 3 raw object(s) verified');
+    assert.equal(r.out.at(-1), 'no push: --no-push; 3 segment(s) verified and 3 raw lane object(s) prepared locally');
     assert.deepEqual(
       r.out.filter((l) => l.startsWith('fault ')),
       [],

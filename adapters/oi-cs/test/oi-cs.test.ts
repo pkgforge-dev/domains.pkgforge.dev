@@ -344,7 +344,7 @@ test("oi-cs enters through the ordinary ingest runner using only local state, PS
     err: (line: string) => errors.push(line),
   });
   assert.equal(exit, 0, errors.join("\n"));
-  assert.match(output.join("\n"), /no push: --no-push; 2 segment\(s\) and 1 raw object\(s\) verified/);
+  assert.match(output.join("\n"), /no push: --no-push; 2 segment\(s\) verified and 1 raw lane object\(s\) prepared locally/);
   assert.equal(existsSync(join(outDir, "proposals")), false);
   assert.deepEqual(readFileSync(state), Buffer.from(encodeState(pinned)));
 });

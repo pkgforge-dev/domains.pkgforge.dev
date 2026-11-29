@@ -31,7 +31,7 @@ test('isc indexed CLI: one eligible snapshot is verified with the supplying URL 
     const tag = `${SOURCE}.${DAY.replaceAll('-', '')}.${sha.slice(0, 12)}-d`;
     assert.ok(rows[0].startsWith(`segment obs:${tag} ${SOURCE} domains ${DAY}T00:00:00Z 2026-11-27T00:00:00Z `));
     assert.ok(rows[0].endsWith(' verdict ok'));
-    assert.equal(result.out.at(-1), 'no push: --no-push; 1 segment(s) and 0 raw object(s) verified');
+    assert.equal(result.out.at(-1), 'no push: --no-push; 1 segment(s) verified and 0 raw lane object(s) prepared locally');
     assert.equal(existsSync(join(out, 'proposals')), false);
     const work = join(out, 'work', SOURCE, tag);
     const manifest = JSON.parse(readFileSync(join(work, 'manifest.json'), 'utf8'));

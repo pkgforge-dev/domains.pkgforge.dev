@@ -109,15 +109,15 @@ record guard refuses an order that lists an entry before an open dependency.
 
 ## Counts
 
-**63 items. 28 open, 5 partial, 0 blocked, 30 done.**
+**63 items. 27 open, 6 partial, 0 blocked, 30 done.**
 
 | priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 12 | 4 | 0 | 29 | 45 |
+| P1 | 11 | 5 | 0 | 29 | 45 |
 | P2 | 13 | 1 | 0 | 1 | 15 |
 | P3 | 3 | 0 | 0 | 0 | 3 |
-| **All** | 28 | 5 | 0 | 30 | 63 |
+| **All** | 27 | 6 | 0 | 30 | 63 |
 
 ## Entries
 
@@ -159,7 +159,7 @@ record guard refuses an order that lists an entry before an open dependency.
 | [DOM-034](ops.md) | P1 | ops | open | Watchdogs: keepalive, overdue dispatch and issues |
 | [DOM-035](ops.md) | P2 | ops | open | The coverage table and cross-source agreement |
 | [DOM-036](ingest.md) | P1 | ingest | partial | oi-cs: OpenINTEL's certstream names |
-| [DOM-037](ingest.md) | P1 | ingest | open | ct-tiles: names tiles of Let's Encrypt, Geomys and IPng |
+| [DOM-037](ingest.md) | P1 | ingest | partial | ct-tiles: names tiles of Let's Encrypt, Geomys and IPng |
 | [DOM-038](storage.md) | P1 | storage | open | The names dataset: tiers and source masks |
 | [DOM-039](serve.md) | P1 | serve | open | Subdomains, name lookup, name listing and batch lookup |
 | [DOM-040](serve.md) | P1 | serve | open | Bulk dumps: daily names and new-domain files |

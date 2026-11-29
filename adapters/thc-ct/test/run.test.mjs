@@ -51,7 +51,7 @@ test('thc-ct run: the live run writes the names and the domains segment of the d
     );
     const stats = JSON.parse(r.out.find((l) => l.startsWith('stats thc-ct ')).slice('stats thc-ct '.length));
     assert.deepEqual([stats.files, stats.bytes, stats.from_cs2], [1, META.slice.gzip_bytes, 1]);
-    assert.equal(r.out.at(-1), 'no push: --no-push; 2 segment(s) and 0 raw object(s) verified');
+    assert.equal(r.out.at(-1), 'no push: --no-push; 2 segment(s) verified and 0 raw lane object(s) prepared locally');
     // Both directories hold the file as the layer raw: one blob, two manifests.
     const work = join(tmp, 'out', 'work', 'thc-ct');
     const dirs = readdirSync(work)
