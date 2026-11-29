@@ -21,7 +21,7 @@ the only one.
 | candidate gate | 2026-11-27T08:41:43Z, exit 0 on `61ae27216cc4`, 2,226 tests passed, 3 Windows skips, 199 files |
 | reconciled gate | `npm run gate`, with Node v26.13.0 and the rebased lockfile. The exact passing tree is in `.tmp/gate-passes.jsonl`. |
 
-**63 items. 30 open, 3 partial, 0 blocked, 30 done.**
+**63 items. 29 open, 4 partial, 0 blocked, 30 done.**
 
 ## What this session did
 
@@ -36,6 +36,7 @@ the only one.
 - Planned the historical feed replay at immutable post-backfill root 1335. The metadata-only preflights covered 34 exact dates, 32 original targets and the 24 immediate provisional hours. They counted 10,726,836,041 B of exact blob inputs and 5,106,091 B of hourly blob inputs. The next hour awaits intervening exact evidence. [Root 1335 proof and commands](../docs/history-repair.md#post-backfill-preflight-at-root-1335)
 - Closed DOM-031 after public GHCR fallback for root 1280, an independently verified R2 fill and public R2 acceptance for root 1307. The fixed first-day bucket window spans both cache builds and administrative calls. It recorded 19 estimated Class A and 25 estimated Class B requests, with 1,494,366 bytes across four objects at the latest storage point.
 - Rechecked the zone's version 24 rate-limit ruleset and confirmed the operator's host exclusion. DOM-062's public warm proof returned 6,000 healthy HTTP 200s at 100 requests per second, zero 429s or missed slots, and p95 latency of 15 ms. The read-only preflight verified Worker root 1281 against anonymous GHCR.
+- Built the dormant `oi-cs` adapter and verified its original 214-message Snappy replay in Node and workerd. The ordinary runner verified both indexed segments and their shared raw bytes. Independent regressions now verify that bootstrap retries retain the original offset and that broker-proven quiet windows move only the private cursor. Live drain, recovery and coverage proof remain due (DOM-036).
 
 ## What is in progress
 
@@ -44,6 +45,7 @@ the only one.
 | DOM-029 | historical range compaction, higher-tier checks, verified replay archives, exact and hourly feed reconciliation and ledger timing |
 | DOM-023 | its live compaction Prove after THC supplies the required day inputs |
 | DOM-027 | the first ordinary indexed run after lane activation and the affected exact feed and ledger proof |
+| DOM-036 | the bounded cross-window sample, hosted drain and recovery, and root and public provenance proof before lane activation |
 
 DOM-046 is open and waits on DOM-047 and DOM-058 (ruling 10).
 

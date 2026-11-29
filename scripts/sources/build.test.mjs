@@ -81,13 +81,16 @@ test("sources build: this checkout's registry holds the THC, OpenINTEL and ISC d
       ['oi-nrd', 1, 'oi-nrd', ['domains'], 'second'],
       ['oi-nrd-fqdn', 2, 'oi-nrd', ['names'], 'second'],
       ['oi-nrd-confirmed', 3, 'oi-nrd', ['domains'], 'second'],
+      ['oi-cs', 4, 'oi-cs', ['names', 'domains'], 'second'],
       ['isc-new', 8, 'isc-new', ['domains'], 'day'],
     ],
   );
+  const cs = json.sources.find((source) => source.id === 'oi-cs');
+  assert.deepEqual([cs.family, cs.kind, cs.basis, cs.parser], ['ct', 'ct_name', ['ct-first'], 'oi-cs/1']);
   const isc = json.sources.find((source) => source.id === 'isc-new');
   assert.deepEqual([isc.family, isc.kind, isc.basis, isc.parser], ['isc', 'claimed_new', ['nrd-list'], 'isc-new/1']);
   const r = run(['--check']);
-  assert.match(r.stdout, /^sources 5 adapters 3$/m);
+  assert.match(r.stdout, /^sources 6 adapters 4$/m);
 });
 
 test('sources build: an adapter is written in, and --check fails once its source.json changes or the registry is absent', () => {

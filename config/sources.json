@@ -152,6 +152,38 @@
       "adapter": "oi-nrd"
     },
     {
+      "id": "oi-cs",
+      "bit": 4,
+      "family": "ct",
+      "datasets": [
+        "names",
+        "domains"
+      ],
+      "precision": "second",
+      "kind": "ct_name",
+      "basis": [
+        "ct-first"
+      ],
+      "cadence": "PT30M",
+      "band": {
+        "metric": "count",
+        "min": 0.5,
+        "max": 2,
+        "relative": true
+      },
+      "urls": [
+        "kafka://kafka.zonestream.openintel.nl:9092/certstream_domains"
+      ],
+      "retention": "unknown",
+      "parser": "oi-cs/1",
+      "failure_modes": [
+        "The broker is unreachable or the retained offsets or partition layout change. The adapter keeps the existing position, or saves the original bootstrap time if it has no position yet, and reports the fault. It has no alternate transport for this topic.",
+        "An observation falls outside its Kafka-selected window. The adapter keeps the cursor at the uncommitted window and reports the observation and Kafka timestamps for investigation.",
+        "An invalid message or refused name is counted and its original batch is retained in a complete window. A batch integrity error, missing offsets, or resource limit holds the cursor."
+      ],
+      "adapter": "oi-cs"
+    },
+    {
       "id": "isc-new",
       "bit": 8,
       "family": "isc",
