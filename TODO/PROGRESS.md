@@ -21,7 +21,7 @@ the only one.
 | candidate gate | 2026-11-27T08:41:43Z, exit 0 on `61ae27216cc4`, 2,226 tests passed, 3 Windows skips, 199 files |
 | reconciled gate | `npm run gate`, with Node v26.13.0 and the rebased lockfile. The exact passing tree is in `.tmp/gate-passes.jsonl`. |
 
-**63 items. 29 open, 4 partial, 0 blocked, 30 done.**
+**63 items. 28 open, 5 partial, 0 blocked, 30 done.**
 
 ## What this session did
 
@@ -37,6 +37,7 @@ the only one.
 - Closed DOM-031 after public GHCR fallback for root 1280, an independently verified R2 fill and public R2 acceptance for root 1307. The fixed first-day bucket window spans both cache builds and administrative calls. It recorded 19 estimated Class A and 25 estimated Class B requests, with 1,494,366 bytes across four objects at the latest storage point.
 - Rechecked the zone's version 24 rate-limit ruleset and confirmed the operator's host exclusion. DOM-062's public warm proof returned 6,000 healthy HTTP 200s at 100 requests per second, zero 429s or missed slots, and p95 latency of 15 ms. The read-only preflight verified Worker root 1281 against anonymous GHCR.
 - Built the dormant `oi-cs` adapter and verified its original 214-message Snappy replay in Node and workerd. The ordinary runner verified both indexed segments and their shared raw bytes. Independent regressions now verify that bootstrap retries retain the original offset and that broker-proven quiet windows move only the private cursor. Live drain, recovery and coverage proof remain due (DOM-036).
+- Verified the WhoisDS archive and resume against recorded ZIPs and the fake GHCR service. The raw workflow keeps capture and decoded identities separately and proves both anonymously before a receipt. Its hosted one-day canary is pending (DOM-028).
 
 ## What is in progress
 
@@ -45,6 +46,7 @@ the only one.
 | DOM-029 | historical range compaction, higher-tier checks, verified replay archives, exact and hourly feed reconciliation and ledger timing |
 | DOM-023 | its live compaction Prove after THC supplies the required day inputs |
 | DOM-027 | the first ordinary indexed run after lane activation and the affected exact feed and ledger proof |
+| DOM-028 | the first authorized manual WhoisDS archive capture and anonymous verification, then the indexed attribution and rolling source work |
 | DOM-036 | the bounded cross-window sample, hosted drain and recovery, and root and public provenance proof before lane activation |
 
 DOM-046 is open and waits on DOM-047 and DOM-058 (ruling 10).
@@ -54,7 +56,7 @@ DOM-046 is open and waits on DOM-047 and DOM-058 (ruling 10).
 1. Close the partial entries as each Waiting line comes due. Each Waiting line names the run or the reading that closes it.
 2. THC: both windows through L, November 26, passed the anonymous admission, no-work and pack body checks. ISC prefix admission and cursor adoption are verified. After the scheduled daily, check each historical range plan. Pin the live root for collection and audit, using root 1335 as the measured metadata baseline. Verify original-span replacements for November weeks 45–47 and replay downstream exact feeds, including October 25's rebuild and November 19's quarantine exclusion. Verify feed changes against corrected as-of-day domains history and account for every pinned provisional digest. Then build the September weeks (September 7, 14 and 21) and the September and October months. Record the first eligible ledger rebuild's timing and Bloom statistics. DOM-023's live Prove follows.
 3. Compaction: DOM-023 is partial, built and gated. The chain's step `due` and DOM-026's dispatched day built its first day packs (runs 41266798719 and 41275690155), and its live Prove waits on DOM-029's THC backfill and range compaction (item 2). Its Waiting line names what closes it. The cron's late run 41287131429 built the days 2026-10-29 to 2026-10-31, so the live `feed` has no hole (DOM-026's Correction of 2026-11-01T10:40Z).
-4. For DOM-027, the exact index prefix is live in root 1334. The adopted cursor starts at November 20. Verify the stage queue is clear for activation. Prove the first ordinary indexed run with anonymous state and root reads. Reconcile affected exact feeds and ledger lineage. DOM-028 follows. DOM-012 supplies the publication measurements.
+4. For DOM-027, the exact index prefix is live in root 1334. The adopted cursor starts at November 20. Verify the stage queue is clear for activation. Prove the first ordinary indexed run with anonymous state and root reads. Reconcile affected exact feeds and ledger lineage. DOM-028 follows with one authorized manual WhoisDS archive canary and an anonymous capture and payload check. DOM-012 supplies the publication measurements.
 5. The Worker and the first routes: DOM-030 and DOM-031 are done. DOM-032 and DOM-033 follow. Then the watchdogs and the coverage table: DOM-034, DOM-035. Then run the operator checkpoint (`.com.np`, `.com` and `co.uk` windows from 1 h to 7 d through `https://domains.pkgforge.dev/v1/new`), record it in DOM-032 and continue (ruling 16).
 6. Names: DOM-036, DOM-037, DOM-038, DOM-039, DOM-040, DOM-041.
 7. THC's monthly database and the reverse routes: DOM-042, DOM-043, DOM-044, DOM-045.

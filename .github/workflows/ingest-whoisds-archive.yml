@@ -1,0 +1,100 @@
+# DOM-028: retain one exact WhoisDS ZIP and its immutable payload anchor.
+name: Archive a WhoisDS ZIP
+
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: One requested WhoisDS path day, YYYY-MM-DD
+        required: true
+        type: string
+      operation:
+        description: Capture a source ZIP or resume a retained capture
+        required: true
+        type: choice
+        default: capture
+        options: [capture, resume]
+      zip_sha256:
+        description: Full original raw ZIP SHA-256 in lowercase hex, required for resume
+        required: false
+        type: string
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: ingest-whoisds-archive
+  queue: max
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  LC_ALL: C
+
+jobs:
+  ingest:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Link the workspace packages
+        timeout-minutes: 3
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Stage and verify the public source ZIP
+        if: inputs.operation == 'capture' && inputs.zip_sha256 == ''
+        timeout-minutes: 4
+        env:
+          PATH_DAY: ${{ inputs.day }}
+        run: node scripts/ingest/whoisds-archive.mjs stage --day "$PATH_DAY" --out "$RUNNER_TEMP/whoisds-archive"
+
+      - name: Install oras
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          scripts/install-oras "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Publish or resume and verify anonymous archive read-back
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          PATH_DAY: ${{ inputs.day }}
+          OPERATION: ${{ inputs.operation }}
+          ZIP_SHA256: ${{ inputs.zip_sha256 }}
+        run: |
+          set -euo pipefail
+          case "$OPERATION" in
+            capture)
+              if [[ -n "$ZIP_SHA256" ]]; then
+                echo 'A ZIP digest is valid only for a resume.' >&2
+                exit 2
+              fi
+              node scripts/ingest/whoisds-archive.mjs publish --day "$PATH_DAY" --stage "$RUNNER_TEMP/whoisds-archive"
+              ;;
+            resume)
+              if [[ -z "$ZIP_SHA256" ]]; then
+                echo 'Resume requires the original ZIP digest.' >&2
+                exit 2
+              fi
+              node scripts/ingest/whoisds-archive.mjs resume --day "$PATH_DAY" --zip-sha256 "$ZIP_SHA256"
+              ;;
+            *)
+              echo 'Choose capture or resume.' >&2
+              exit 2
+              ;;
+          esac

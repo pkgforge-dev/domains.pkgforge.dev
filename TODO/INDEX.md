@@ -109,15 +109,15 @@ record guard refuses an order that lists an entry before an open dependency.
 
 ## Counts
 
-**63 items. 29 open, 4 partial, 0 blocked, 30 done.**
+**63 items. 28 open, 5 partial, 0 blocked, 30 done.**
 
 | priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
 | P1 | 12 | 4 | 0 | 29 | 45 |
-| P2 | 14 | 0 | 0 | 1 | 15 |
+| P2 | 13 | 1 | 0 | 1 | 15 |
 | P3 | 3 | 0 | 0 | 0 | 3 |
-| **All** | 29 | 4 | 0 | 30 | 63 |
+| **All** | 28 | 5 | 0 | 30 | 63 |
 
 ## Entries
 
@@ -150,7 +150,7 @@ record guard refuses an order that lists an entry before an open dependency.
 | [DOM-025](ops.md) | P2 | ops | **done** | The Worker hot tier, only if the clock verdict is a Worker |
 | [DOM-026](ingest.md) | P1 | ingest | **done** | oi-nrd: OpenINTEL's newly registered topics |
 | [DOM-027](ingest.md) | P1 | ingest | partial | isc-new: the ISC new-domain feed |
-| [DOM-028](ingest.md) | P2 | ingest | open | whoisds, cenk-nrd and hagezi-nrd: the daily lists |
+| [DOM-028](ingest.md) | P2 | ingest | partial | whoisds, cenk-nrd and hagezi-nrd: the daily lists |
 | [DOM-029](ingest.md) | P1 | ingest | partial | thc-ct: THC's daily dumps and the 54-day backfill |
 | [DOM-030](serve.md) | P1 | serve | **done** | The Worker: custom domain, GHCR reads, root cache and healthz |
 | [DOM-031](storage.md) | P1 | storage | **done** | The R2 cache with a 5 GB guard |
