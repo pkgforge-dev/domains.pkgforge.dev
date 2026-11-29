@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { test } from 'node:test';
+import fs, { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { dirname, join } from 'node:path';
+import { mock, test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { artifactType, fileTag } from '@domains/ghcr';
 import { emptyState, encodeState } from '@domains/state';
@@ -13,6 +14,7 @@ import { main as promote } from '../root/promote.mjs';
 import { call, copied, inRegistry, PSL, seedRoot } from './fixture.mjs';
 import { parseStage } from './isc-adopt.mjs';
 import { ISC_STAGE_FILE } from './isc-stage.mjs';
+import { DEFAULT_LANES } from './plan.mjs';
 import { EXIT, main } from './run.mjs';
 
 const FIRST = '2026-01-01';
@@ -56,12 +58,23 @@ function seed(reg) {
   return { rootDigest, stateDigest };
 }
 
-function stage(reg, out, recordings, options = {}) {
-  const { start = FIRST, end = END, now = NOW, run = RUN, extra, flags = ['--stage'] } = options;
-  return call(main, ['--adapter', SOURCE, '--out', out, '--recordings', recordings, '--psl', 'root', '--from', midnight(start), '--to', midnight(end), '--now', now, '--run', run, ...flags], {
-    reg,
-    extra,
-  });
+async function stage(reg, out, recordings, options = {}) {
+  const { start = FIRST, end = END, now = NOW, run = RUN, extra, flags = ['--stage'], active = false } = options;
+  const lanes = join(dirname(out), 'isc-lanes.json');
+  writeFileSync(lanes, JSON.stringify({ format: 'domains.lanes.v1', comment: 'ISC staging fixture', lanes: { kafka: [], tiles: [], feeds: active ? [SOURCE] : [] } }));
+  // --stage checks the checkout's default lanes and does not allow a CLI override.
+  const read = readFileSync;
+  const useFixture = mock.method(fs, 'readFileSync', (path, ...args) => read(path === DEFAULT_LANES ? lanes : path, ...args));
+  syncBuiltinESMExports();
+  try {
+    return await call(main, ['--adapter', SOURCE, '--out', out, '--recordings', recordings, '--psl', 'root', '--from', midnight(start), '--to', midnight(end), '--now', now, '--run', run, ...flags], {
+      reg,
+      extra,
+    });
+  } finally {
+    useFixture.mock.restore();
+    syncBuiltinESMExports();
+  }
 }
 
 function evidence(out) {
@@ -352,6 +365,19 @@ test('ISC staging checks window bounds and the D+5 cutoff before registry reads'
     const ordinary = await stage(reg, join(tmp, 'ordinary'), records.dir, { flags: [] });
     assert.equal(ordinary.code, EXIT.usage, ordinary.text);
     assert.match(ordinary.text, /publishing an ISC dated backfill requires --stage/);
+    assert.deepEqual(reg.w.requests, []);
+    assert.deepEqual(reg.calls, []);
+  }));
+
+test('ISC staging refuses the active ordinary lane before registry reads or writes', () =>
+  inRegistry(async (reg, tmp) => {
+    seed(reg);
+    const records = fixtures(tmp, [[FIRST, FIRST]]);
+    const out = join(tmp, 'active');
+    const result = await stage(reg, out, records.dir, { end: SECOND, active: true });
+    assert.equal(result.code, EXIT.usage, result.text);
+    assert.match(result.text, /ISC staging requires the ordinary ISC lane to be inactive/);
+    assert.equal(existsSync(join(out, ISC_STAGE_FILE)), false);
     assert.deepEqual(reg.w.requests, []);
     assert.deepEqual(reg.calls, []);
   }));

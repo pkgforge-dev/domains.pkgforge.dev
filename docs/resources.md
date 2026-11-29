@@ -72,6 +72,10 @@ To undo a lifecycle rule while retaining the bucket, use
 Record the creation time and Worker deployment version when these operations
 run. Future deploys reuse the same bucket and slot layout.
 
+The cache's first-day storage datapoint at 2026-11-29T00:00:00Z held 1,494,366
+bytes across four objects. DOM-031 records the fixed-window usage and the
+deterministic slot capacity. [`TODO/storage.md`](../TODO/storage.md)
+
 ## GHCR packages
 
 OCI artifacts under the `pkgforge-dev` organisation. A package is created by the
