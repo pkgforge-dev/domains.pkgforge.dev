@@ -109,15 +109,15 @@ record guard refuses an order that lists an entry before an open dependency.
 
 ## Counts
 
-**63 items. 27 open, 6 partial, 0 blocked, 30 done.**
+**63 items. 26 open, 7 partial, 0 blocked, 30 done.**
 
 | priority | open | partial | blocked | done | total |
 | --- | --- | --- | --- | --- | --- |
 | P0 | 0 | 0 | 0 | 0 | 0 |
-| P1 | 11 | 5 | 0 | 29 | 45 |
+| P1 | 10 | 6 | 0 | 29 | 45 |
 | P2 | 13 | 1 | 0 | 1 | 15 |
 | P3 | 3 | 0 | 0 | 0 | 3 |
-| **All** | 27 | 6 | 0 | 30 | 63 |
+| **All** | 26 | 7 | 0 | 30 | 63 |
 
 ## Entries
 
@@ -164,7 +164,7 @@ record guard refuses an order that lists an entry before an open dependency.
 | [DOM-039](serve.md) | P1 | serve | open | Subdomains, name lookup, name listing and batch lookup |
 | [DOM-040](serve.md) | P1 | serve | open | Bulk dumps: daily names and new-domain files |
 | [DOM-041](storage.md) | P2 | storage | open | New-name packs and the censoring flag |
-| [DOM-042](ingest.md) | P1 | ingest | open | Mirror THC's monthly database into GHCR |
+| [DOM-042](ingest.md) | P1 | ingest | partial | Mirror THC's monthly database into GHCR |
 | [DOM-043](storage.md) | P1 | storage | open | The reverse-IP packs |
 | [DOM-044](serve.md) | P1 | serve | open | /v1/ip and /v1/cnames |
 | [DOM-045](ingest.md) | P2 | ingest | open | The monthly watcher |

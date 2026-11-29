@@ -21,7 +21,7 @@ the only one.
 | candidate gate | 2026-11-27T08:41:43Z, exit 0 on `61ae27216cc4`, 2,226 tests passed, 3 Windows skips, 199 files |
 | reconciled gate | `npm run gate`, with Node v26.13.0 and the rebased lockfile. The exact passing tree is in `.tmp/gate-passes.jsonl`. |
 
-**63 items. 27 open, 6 partial, 0 blocked, 30 done.**
+**63 items. 26 open, 7 partial, 0 blocked, 30 done.**
 
 ## What this session did
 
@@ -42,6 +42,7 @@ the only one.
 - Published the November 26 WhoisDS path capture and its payload anchor on `fa95240`. A same-digest hosted resume skipped the source stage and returned the same receipt. Independent anonymous reads verified both manifests, the 588,935 B ZIP and the decoded payload identity (DOM-028). [Capture](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233331044/attempts/1) and [resume](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233486211/attempts/1).
 - Built the dormant names-tile diagnostic and replayed three original gzip captures under Chrome v3 list 98.9 in Node and workerd. The source registry records all three operators. Tile coverage and root admission await the cursor, publication and hosted proofs in DOM-037.
 - Prepared and checked a correction to the shared CLI parser. DOM-013 records the local tests. Release verification remains due.
+- Built the read-only first pass for the THC monthly archive. Loopback and independent fixtures verified the pinned read, resume, gzip and CSV checks and exact chunk planning. A September metadata check established the current primary CDN and release validators (DOM-042).
 
 ## What is in progress
 
@@ -53,6 +54,7 @@ the only one.
 | DOM-028 | indexed WhoisDS day attribution and the Cenk and Hagezi rolling-source evidence |
 | DOM-036 | the bounded cross-window sample, hosted drain and recovery, and root and public provenance proof before lane activation |
 | DOM-037 | closed source windows and cursor ownership, verified raw and partner segments, hosted drain, and root and public proof before lane activation |
+| DOM-042 | release discovery, serial verified chunk publication, guarded root admission, and hosted and anonymous archive proof |
 
 DOM-046 is open and waits on DOM-047 and DOM-058 (ruling 10).
 
