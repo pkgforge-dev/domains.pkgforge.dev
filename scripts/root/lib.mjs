@@ -32,7 +32,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { artifactType, GhcrError, LATEST, MANIFEST_LIMIT_BYTES, NAMESPACE, REGISTRY_HOST, repoOf, rootTag, sha256Digest } from '@domains/ghcr';
+import { artifactType, DIGEST, GhcrError, LATEST, MANIFEST_LIMIT_BYTES, NAMESPACE, parseManifest, REGISTRY_HOST, repoOf, rootTag, sha256Digest } from '@domains/ghcr';
 import { IDX_TITLE, PackIndex, TIME_IDX_TITLE } from '@domains/pack';
 import { canonical, checkForward, checkSourcesLayer, packFromManifest, RootError, validateRoot } from '@domains/root';
 import { isNotPublic } from '../ghcr/check-public.mjs';
@@ -123,9 +123,20 @@ const parseJson = (bytes, what) => {
 // The manifest of the root `ref` names, read with no credential: its type is
 // the root's, and it holds each layer once. A layer that is not one of LAYERS
 // is refused when `strict`, and ignored otherwise. { m, at, layerOf(title) }.
-async function rootManifest(reader, ref, deps, strict) {
-  const m = await readPaused(`the manifest ${ref} of ${ROOT_REPO}`, () => reader.getManifest(ROOT_REPO, ref), pausing(deps));
+async function rootManifest(reader, ref, deps, strict, immutable = false) {
+  const result = await readPaused(
+    `the manifest ${ref} of ${ROOT_REPO}`,
+    () => (immutable ? reader.getManifest(ROOT_REPO, ref, { maxBytes: MANIFEST_LIMIT_BYTES }) : reader.getManifest(ROOT_REPO, ref)),
+    pausing(deps),
+  );
   const at = `${ROOT_REF}:${ref}`;
+  let m = result;
+  if (immutable) {
+    if (result.bytes.byteLength > MANIFEST_LIMIT_BYTES) throw new Fault(`${at} manifest exceeds ${MANIFEST_LIMIT_BYTES} B`);
+    const digest = await sha256Digest(result.bytes);
+    if (digest !== ref) throw new Fault(`${at} manifest bytes read as ${digest}`);
+    m = { digest, json: parseManifest(result.bytes, at) };
+  }
   if (m.json.artifactType !== ROOT_TYPE) throw new Fault(`${at} is ${JSON.stringify(m.json.artifactType ?? null)}, not ${ROOT_TYPE}`);
   const byTitle = new Map();
   for (const layer of m.json.layers ?? []) {
@@ -170,9 +181,17 @@ export async function readRoot(reader, ref, deps = {}, { strict = true } = {}) {
 // The other layers are not read. { digest, root }. The walk of settle reads
 // the chain of `previous` with it, two GETs a root (scripts/state/lib.mjs,
 // DOM-063). A Fault or a GhcrError as readRoot.
-export async function readRootJson(reader, ref, deps = {}) {
-  const { m, at, layerOf } = await rootManifest(reader, ref, deps, false);
-  const bytes = await readBlob(reader, ROOT_REPO, layerOf('root.json'), deps);
+// A caller holding exact localBytes verifies them against a digest-pinned OCI
+// manifest instead of fetching a root layer.
+export async function readRootJson(reader, ref, deps = {}, { localBytes } = {}) {
+  const local = localBytes !== undefined;
+  if (local && (typeof ref !== 'string' || !DIGEST.test(ref))) throw new UsageError('local root.json requires an immutable root digest');
+  const { m, at, layerOf } = await rootManifest(reader, ref, deps, false, local);
+  const layer = layerOf('root.json');
+  const bytes = local ? localBytes : await readBlob(reader, ROOT_REPO, layer, deps);
+  if (local && (bytes.byteLength !== layer.size || layer.size > LAYER_MAX_BYTES || (await sha256Digest(bytes)) !== layer.digest)) {
+    throw new Fault(`${at}: local root.json does not match the pinned layer descriptor`);
+  }
   try {
     return { digest: m.digest, root: validateRoot(parseJson(bytes, `${at} root.json`), { strict: false }) };
   } catch (e) {

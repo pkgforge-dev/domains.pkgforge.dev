@@ -125,15 +125,30 @@ function expand(dataset, pack, edges, inventory, used) {
   return originals.flatMap((p) => expand(dataset, p, edges, inventory, used));
 }
 
-export async function planHistory({ ref, from, to, hints, inventory }, reader, deps = {}) {
-  const days = datesOf(from, to);
-  const span = { start: days[0].start, end: days.at(-1).end };
+export function auditFeedScope(root) {
+  const allFeed = root.datasets.feed ?? [];
+  const exact = allFeed.filter((pack) => ['d', 'w', 'm'].includes(pack.tier));
+  if (exact.length === 0 || exact[0].span.start !== root.corpus_since.feed) throw new Fault('the first feed span must be an exact day, week or month for a full feed audit');
+  if (new Set(allFeed.map((pack) => pack.manifest)).size !== allFeed.length) throw new Fault('the pinned root repeats a feed manifest digest');
+  const span = { start: exact[0].span.start, end: exact.at(-1).span.end };
+  const downstream = allFeed.filter((pack) => pack.span.start >= span.end);
+  if (exact.length + downstream.length !== allFeed.length || downstream.some((pack) => pack.tier !== 'h')) {
+    throw new Fault('a full feed audit supports only exact feed spans followed by provisional hours');
+  }
+  return { allFeed, span, downstream };
+}
+
+export async function planHistory({ ref, from, to, hints, inventory, fullFeed = false }, reader, deps = {}) {
+  const explicitDays = fullFeed ? null : datesOf(from, to);
   const cache = new Map();
   async function fetchRoot(digest) {
     if (!cache.has(digest)) cache.set(digest, await rootAt(reader, digest, deps));
     return cache.get(digest);
   }
   const { root } = await fetchRoot(ref);
+  const auditScope = fullFeed ? auditFeedScope(root) : null;
+  const days = explicitDays ?? datesOf(auditScope.span.start.slice(0, 10), new Date(Date.parse(auditScope.span.end) - 1).toISOString().slice(0, 10));
+  const span = { start: days[0].start, end: days.at(-1).end };
   const edges = await edgesOf(hints, fetchRoot);
   if (edges.some(({ after }) => after.root.root_seq > root.root_seq || after.root.created > root.created)) throw new Fault('a historical edge is newer than the pinned target root');
   const archive = inventoryOf(inventory);
@@ -149,14 +164,27 @@ export async function planHistory({ ref, from, to, hints, inventory }, reader, d
   const overlays = domainLive.filter((p) => p.tier === 'seg' && overlaps(p.span, span));
   if (overlays.some((p) => !within(p.span, span))) throw new Fault('a live domains segment crosses the replay interval');
   const inputsFor = (dataset, day) => current[dataset].flatMap((p) => p.days).filter((p) => p.span.start === day.start && p.span.end === day.end);
-  const replay = days.map((day) => {
+  const gaps = [];
+  const gapDomainDays = new Set();
+  const replay = days.flatMap((day) => {
     const canonical = Object.fromEntries(DATASETS.map((dataset) => [dataset, inputsFor(dataset, day)]));
-    if (canonical.domains.length !== 1 || canonical.feed.length !== 1) throw new Fault(`${day.date}: exactly one proved domains day and feed carry are required`);
     const extra = overlays.filter((p) => overlaps(p.span, day));
     if (extra.some((p) => !within(p.span, day))) throw new Fault(`${day.date}: a live segment crosses its day boundary`);
-    return { date: day.date, domains: [...canonical.domains, ...extra], carry: canonical.feed[0] };
+    if (fullFeed && current.feed.every(({ pack }) => !overlaps(pack.span, day))) {
+      const sources = Object.keys(root.gaps).filter((source) => root.gaps[source].includes(day.date));
+      if (sources.length > 0) {
+        const covered = current.domains.filter(({ pack }) => overlaps(pack.span, day));
+        if (covered.some(({ pack }) => pack.tier !== 'd')) throw new Fault(`${day.date}: a feed gap inside a wider domains span needs separate replay evidence`);
+        for (const { pack } of covered) gapDomainDays.add(pack.manifest);
+        gaps.push({ date: day.date, sources, domains: [...covered.map(({ pack }) => pack), ...extra] });
+        return [];
+      }
+    }
+    if (canonical.domains.length !== 1 || canonical.feed.length !== 1) throw new Fault(`${day.date}: exactly one proved domains day and feed carry are required`);
+    return [{ date: day.date, domains: [...canonical.domains, ...extra], carry: canonical.feed[0] }];
   });
   const earlier = domainLive.filter((p) => p.span.end <= span.start);
+  const downstream = auditScope?.downstream ?? (root.datasets.feed ?? []).filter((pack) => pack.span.start >= span.end);
   return {
     format: HISTORY_PLAN_FORMAT,
     root: { digest: ref, seq: root.root_seq, psl: root.psl },
@@ -165,7 +193,10 @@ export async function planHistory({ ref, from, to, hints, inventory }, reader, d
     evidence: Object.fromEntries(used),
     earlier,
     replay,
-    targets: DATASETS.flatMap((dataset) => current[dataset].map(({ pack, days }) => ({ dataset, pack, days: days.map((p) => p.span.start.slice(0, 10)) }))),
-    downstream: (root.datasets.feed ?? []).filter((p) => p.span.start >= span.end),
+    targets: DATASETS.flatMap((dataset) =>
+      current[dataset].filter(({ pack }) => !gapDomainDays.has(pack.manifest)).map(({ pack, days }) => ({ dataset, pack, days: days.map((p) => p.span.start.slice(0, 10)) })),
+    ),
+    downstream,
+    ...(fullFeed ? { audit: { allFeed: auditScope.allFeed, domainLive, gaps } } : {}),
   };
 }

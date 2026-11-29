@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { FACTS_MAX_BYTES, FACTS_MEDIA_TYPE, FACTS_TITLE, factKeysWalk, mergeFacts } from '@domains/adapter';
+import { FACTS_MEDIA_TYPE, FACTS_TITLE, factKeysWalk, mergeFacts } from '@domains/adapter';
 import {
   basePacks,
   bindFault,
@@ -24,12 +24,13 @@ import {
 import { DirPartsSink, fileDigest, openCopy } from '@domains/compact/node';
 import { writeFeedPack } from '@domains/feed';
 import { MANIFEST_LIMIT_BYTES, nextTierTag, packageOfDataset, repoOf } from '@domains/ghcr';
-import { DOMAINS_CODEC, FEED_CODEC, IDX_TITLE, mergePacks, parseHead, partTitle, TIME_IDX_TITLE, VERIFY_ANNOTATIONS } from '@domains/pack';
+import { DOMAINS_CODEC, FEED_CODEC, FEED_TIME_CODEC, IDX_TITLE, mergePacks, parseHead, TIME_IDX_TITLE, VERIFY_ANNOTATIONS } from '@domains/pack';
 import { nodeCompress, writerId } from '@domains/pack/node';
 import { buildRoot, packFromManifest, validatePack } from '@domains/root';
 import { Fault } from '../root/lib.mjs';
 import { main as assemble } from './assemble.mjs';
 import { dayFactsLayer } from './day.mjs';
+import { archiveReplayLayers, checkedArchiveManifest } from './history-collect.mjs';
 import { HISTORY_PLAN_FORMAT } from './history-plan.mjs';
 import { bitsOf, factsTableOf } from './hour.mjs';
 import { main as plan } from './plan.mjs';
@@ -42,58 +43,94 @@ const ALL_COPIES = ['key', 'time'];
 const BUILD_ANNOTATIONS = new Set([CREATED_ANNOTATION, RUN_ANNOTATION, VERIFY_ANNOTATIONS.bytes, VERIFY_ANNOTATIONS.writer]);
 const file = (dir, title, data) => writeFileSync(join(dir, title), data, { flag: 'wx' });
 
-function readArchiveManifest(dir, entry) {
+function readArchiveManifest(dir, dataset, pack) {
   const manifest = join(dir, 'manifest.json');
-  if (statSync(manifest).size > MANIFEST_LIMIT_BYTES) throw new Fault(`${entry.tag}: archived manifest exceeds ${MANIFEST_LIMIT_BYTES} B`);
+  if (statSync(manifest).size > MANIFEST_LIMIT_BYTES) throw new Fault(`${pack.tag}: archived manifest exceeds ${MANIFEST_LIMIT_BYTES} B`);
   const input = readFileSync(manifest);
-  if (sha(input) !== entry.manifest) throw new Fault(`${entry.tag}: archived manifest digest differs from the proved root entry`);
-  const json = JSON.parse(input);
-  if (!Array.isArray(json.layers)) throw new Fault(`${entry.tag}: archived manifest has no layer list`);
-  const layers = new Map();
-  for (const layer of json.layers) {
-    const title = titleOf(layer);
-    if (typeof title !== 'string' || !/^[a-z0-9][a-z0-9._-]*$/.test(title)) throw new Fault(`${entry.tag}: invalid archive layer title`);
-    if (layers.has(title) || !/^sha256:[0-9a-f]{64}$/.test(layer.digest ?? '') || !Number.isSafeInteger(layer.size) || layer.size < 1 || typeof layer.mediaType !== 'string') {
-      throw new Fault(`${entry.tag}: invalid archive layer descriptor for ${title}`);
-    }
-    layers.set(title, layer);
-  }
-  return { dir, json, layers, read: new Set() };
+  if (sha(input) !== pack.manifest) throw new Fault(`${pack.tag}: archived manifest digest differs from the proved root entry`);
+  return { dir, dataset, pack, ...checkedArchiveManifest(input, dataset, pack), read: new Set() };
 }
 
-async function verifyLocalInput(directory, entry, useFacts, cache) {
-  if (!cache.has(entry.manifest)) cache.set(entry.manifest, readArchiveManifest(join(directory, entry.tag), entry));
-  const { dir, json, layers, read } = cache.get(entry.manifest);
-  // The manifest binds every descriptor. Hash only the key copy and any
-  // facts the day consumes; raw layers, time copies and saved summaries
-  // are not inputs to the chronological join or its carry.
-  const used = [[IDX_TITLE, entry.idx], ...entry.parts.map((part, i) => [partTitle(i), part])];
-  const facts = layers.get(FACTS_TITLE);
-  if (useFacts && facts !== undefined) {
-    if (facts.size > FACTS_MAX_BYTES) throw new Fault(`${entry.tag}: archived ${FACTS_TITLE} exceeds ${FACTS_MAX_BYTES} B`);
-    used.push([FACTS_TITLE, facts]);
+function archivedManifest(directory, dataset, pack, cache, optional = false) {
+  const cached = cache.get(pack.manifest);
+  if (cached !== undefined) {
+    if (cached.dataset !== dataset || !isDeepStrictEqual(cached.pack, pack)) throw new Fault(`${pack.tag}: conflicting references to archived manifest ${pack.manifest}`);
+    return cached;
   }
-  for (const [title, expected] of used) {
-    const layer = layers.get(title);
-    if (layer?.digest !== expected.digest || layer.size !== expected.size) throw new Fault(`${entry.tag}: archive layer ${title} differs from the proved root entry`);
+  const dir = join(directory, pack.tag);
+  if (optional && !existsSync(join(dir, 'manifest.json'))) return null;
+  const found = readArchiveManifest(dir, dataset, pack);
+  cache.set(pack.manifest, found);
+  return found;
+}
+
+function indexFacts(bytes) {
+  const h = parseHead(bytes, bytes.length);
+  return { dataset: h.header.dataset, records: h.header.records, keyMin: h.keyMin, keyMax: h.keyMax, parts: h.parts.map((p) => p.bytes) };
+}
+
+function checkArchiveHead(bytes, dataset, pack, title) {
+  const head = indexFacts(bytes);
+  const time = title === TIME_IDX_TITLE;
+  const copy = time ? pack.time : pack;
+  const expectedDataset = time ? FEED_TIME_CODEC.id : dataset === 'domains' ? DOMAINS_CODEC.id : FEED_CODEC.id;
+  if (
+    head.dataset !== expectedDataset ||
+    head.records !== pack.count ||
+    (!time && (head.keyMin !== pack.key_min || head.keyMax !== pack.key_max)) ||
+    !isDeepStrictEqual(
+      head.parts,
+      copy.parts.map((part) => part.size),
+    )
+  ) {
+    throw new Fault(`${pack.tag}: archive index head ${title} differs from the planned pack's dataset, count, bounds or part sizes`);
+  }
+}
+
+export async function verifyLocalInput(directory, dataset, pack, cache, { facts = false, time = false, registry } = {}) {
+  const archived = archivedManifest(directory, dataset, pack, cache);
+  const { dir, json, read } = archived;
+  const precision = json.annotations[VERIFY_ANNOTATIONS.precision];
+  if (registry !== undefined && pack.sources.length === 1 && precision !== undefined && registry.find((row) => row.id === pack.sources[0])?.precision !== precision) {
+    throw new Fault(`${pack.tag}: registry precision differs from the immutable manifest`);
+  }
+  // The manifest binds all descriptors. Hash only the copies and sidecars
+  // consumed by this operation.
+  for (const [title, layer] of archiveReplayLayers(archived, { pack, key: true, facts, time })) {
     if (read.has(title)) continue;
     const path = join(dir, title);
-    if (statSync(path).size !== layer.size) throw new Fault(`${entry.tag}: archive layer ${title} does not match its manifest`);
-    const got = await fileDigest(path);
-    if (got.digest !== layer.digest || got.size !== layer.size) throw new Fault(`${entry.tag}: archive layer ${title} does not match its manifest`);
+    if (statSync(path).size !== layer.size) throw new Fault(`${pack.tag}: archive layer ${title} does not match its manifest`);
+    const index = title === IDX_TITLE || title === TIME_IDX_TITLE ? readFileSync(path) : null;
+    const got = index === null ? await fileDigest(path) : describe(index);
+    if (got.digest !== layer.digest || got.size !== layer.size) throw new Fault(`${pack.tag}: archive layer ${title} does not match its manifest`);
+    if (index !== null) checkArchiveHead(index, dataset, pack, title);
     read.add(title);
   }
   return json;
 }
 
+export function scopedReader(reader, dataset, pack, registry) {
+  const bits = bitsOf(registry, pack.sources, pack.tag);
+  function check(row) {
+    if (row.sources.some((source) => !bits.has(dataset === 'feed' ? source : source.bit))) throw new Fault(`${pack.tag}: a decoded row has a source bit outside its immutable manifest scope`);
+    return row;
+  }
+  return {
+    index: reader.index,
+    codec: reader.codec,
+    async records(entry) {
+      return (await reader.records(entry)).map(check);
+    },
+    async *scan() {
+      for await (const row of reader.scan()) yield check(row);
+    },
+  };
+}
+
 export function entryOfOutput(dir, dataset, tag) {
   const input = readFileSync(join(dir, 'manifest.json'));
   const json = JSON.parse(input);
-  const head = (title) => {
-    const bytes = readFileSync(join(dir, title));
-    const h = parseHead(bytes, bytes.length);
-    return { dataset: h.header.dataset, records: h.header.records, keyMin: h.keyMin, keyMax: h.keyMax, parts: h.parts.map((p) => p.bytes) };
-  };
+  const head = (title) => indexFacts(readFileSync(join(dir, title)));
   return packFromManifest({
     repo: repoOf(packageOfDataset(dataset)),
     tag,
@@ -115,17 +152,14 @@ function observableManifest({ json, layers }) {
 
 // The record digest covers the key data. A proved original manifest also
 // accounts for annotations and for non-key layers such as the time copy.
-function equivalentOriginal(pack, candidate, inputDir, verified) {
-  const next = candidate.entry.pack;
-  if (next.pack.sha256 !== pack.pack.sha256 || !isDeepStrictEqual(next.sources, pack.sources)) return false;
-  const dir = join(inputDir, pack.tag);
-  const original = verified.get(pack.manifest) ?? (existsSync(join(dir, 'manifest.json')) ? readArchiveManifest(dir, pack) : null);
-  return original !== null && isDeepStrictEqual(observableManifest(original), observableManifest(readArchiveManifest(candidate.dir, next)));
+function equivalentOriginal(candidate, original) {
+  const { dataset, pack } = candidate.entry;
+  return original !== null && isDeepStrictEqual(observableManifest(original), observableManifest(readArchiveManifest(candidate.dir, dataset, pack)));
 }
 
 const precisionOf = (sources, registry) => (sources.length === 1 ? { precision: registry.find((source) => source.id === sources[0]).precision } : {});
 
-async function writeLocalManifest({ dataset, tier, span, tag, dir, sources, psl, registry, run, summary, timeSummary, sinks, extra = [], annotations }) {
+export async function writeLocalManifest({ dataset, tier, span, tag, dir, sources, psl, registry, run, summary, timeSummary, sinks, extra = [], annotations }) {
   file(dir, IDX_TITLE, summary.idx);
   const parts = await Promise.all(sinks.key.files.map(fileDigest));
   let time = null;
@@ -191,11 +225,11 @@ async function replayDay({ date, earlier, inputs, carry, inputDir, out, registry
   const providers = [inputs, base, [carry]];
   const opened = [];
   try {
-    for (const entry of [...base, carry]) await verify(entry, false);
+    for (const entry of base) await verify('domains', entry);
+    await verify('feed', carry);
     const factInputs = [];
     for (const entry of inputs) {
-      const manifest = await verify(entry, true);
-      if (manifest.annotations[QUARANTINED_INPUTS_ANNOTATION] !== undefined) throw new Fault(`${entry.tag}: recover separate canonical quarantine inputs`);
+      const manifest = await verify('domains', entry, { facts: true });
       const factsLayer = manifest.layers.find((layer) => titleOf(layer) === FACTS_TITLE);
       const facts = factsLayer !== undefined ? factsTableOf(readFileSync(join(inputDir, entry.tag, FACTS_TITLE)), bitsOf(registry, entry.sources, entry.tag), entry.tag) : null;
       factInputs.push({ entry, facts });
@@ -203,7 +237,7 @@ async function replayDay({ date, earlier, inputs, carry, inputDir, out, registry
     for (const [i, entries] of providers.entries()) {
       opened.push(await openInputs({ inputs: entries, by: 'historical replay' }, 'key', i === 2 ? FEED_CODEC : DOMAINS_CODEC, inputDir));
     }
-    const [today, prior, original] = opened.map((input) => input.readers);
+    const [today, prior, original] = opened.map((input, i) => input.readers.map((reader, pos) => scopedReader(reader, i === 2 ? 'feed' : 'domains', providers[i][pos], registry)));
     const eligible = joinInputs(inputs, today);
     const facts = factInputs.filter(({ entry, facts }) => facts !== null && !eligible.left.includes(entry)).map(({ facts }) => facts);
     const feedDir = join(out, day.feedTag);
@@ -360,7 +394,7 @@ async function reassemble({ target, byDay, replayDir, folder, psl, registry, run
   return { dir, entry: entryOfOutput(dir, dataset, planned.tag) };
 }
 
-export async function buildHistory(history, inputDir, out, registry, { run: runId, log = () => undefined }) {
+export async function buildHistory(history, inputDir, out, registry, { run: runId, log = () => undefined, onTarget, gapInputs = [] }) {
   if (history.format !== HISTORY_PLAN_FORMAT) throw new Fault('the input is not a historical compaction plan');
   if (!history.root || !history.span || !['earlier', 'replay', 'targets', 'tags', 'downstream'].every((field) => Array.isArray(history[field]))) {
     throw new Fault('the historical compaction plan is incomplete');
@@ -370,14 +404,25 @@ export async function buildHistory(history, inputDir, out, registry, { run: runI
   const replayDir = join(out, 'days');
   mkdirSync(replayDir);
   const verified = new Map();
-  const verify = (entry, useFacts) => verifyLocalInput(inputDir, entry, useFacts, verified);
+  const verify = (dataset, pack, options) => verifyLocalInput(inputDir, dataset, pack, verified, { ...options, registry });
 
   const byDay = new Map();
   const reconciled = [];
   const changes = openSync(join(out, 'changes.ndjson'), 'wx');
+  let gapAt = 0;
   try {
     for (const saved of history.replay) {
       const date = dayOf(saved.date).date;
+      // Gap observations only affect later membership. The offline audit
+      // supplied them from the pin and there is no archived feed carry.
+      while (gapAt < gapInputs.length && gapInputs[gapAt].date < date) {
+        const gap = gapInputs[gapAt++];
+        for (const input of gap.domains) {
+          const pack = validatePack('domains', input, `${gap.date} gap observation`);
+          await verify('domains', pack);
+          earlier.push(pack);
+        }
+      }
       const inputs = saved.domains.map((entry) => validatePack('domains', entry, `${date} domains input`));
       const carry = validatePack('feed', saved.carry, `${date} original feed carry`);
       const counts = { added: 0, removed: 0, changed: 0 };
@@ -404,6 +449,7 @@ export async function buildHistory(history, inputDir, out, registry, { run: runI
   } finally {
     closeSync(changes);
   }
+  if (gapAt !== gapInputs.length) throw new Fault('feed gap observations are outside the exact replay chronology');
 
   const replacements = [];
   for (const target of targetPacks) {
@@ -415,11 +461,27 @@ export async function buildHistory(history, inputDir, out, registry, { run: runI
       throw new Fault(`${pack.tag}: rebuilt pack does not preserve the original span and sources`);
     }
     const consumed = dataset === 'domains' ? history.replay.filter((d) => target.days.includes(d.date)).flatMap((d) => d.domains.filter((p) => p.tier === 'seg')) : [];
-    if (consumed.length === 0 && equivalentOriginal(pack, candidate, inputDir, verified)) continue;
+    // A full audit checks the old feed's manifest even when row changes make
+    // equivalence impossible. Ordinary builds may propose a candidate without it.
+    const compareOld =
+      consumed.length === 0 &&
+      next.pack.sha256 === pack.pack.sha256 &&
+      next.count === pack.count &&
+      next.key_min === pack.key_min &&
+      next.key_max === pack.key_max &&
+      isDeepStrictEqual(next.sources, pack.sources);
+    const original = compareOld || (onTarget !== undefined && dataset === 'feed') ? archivedManifest(inputDir, dataset, pack, verified, true) : null;
+    const archiveEvidence = original === null ? 'missing-manifest' : original.read.has(IDX_TITLE) ? 'manifest-and-key-index' : 'manifest-only';
+    if (compareOld && equivalentOriginal(candidate, original)) {
+      onTarget?.({ dataset, pack, disposition: 'equivalent', archiveEvidence });
+      continue;
+    }
     // This local tag is a proposal derived from the complete inventory used
     // in planning. Publication would check the then-current tag list again.
     const tag = nextTierTag(dataset, pack.tier, pack.span.start, [...history.tags, pack.tag]);
-    replacements.push({ dataset, old: [pack, ...consumed], new: { ...next, tag }, dir: candidate.dir });
+    const replacement = { dataset, old: [pack, ...consumed], new: { ...next, tag }, dir: candidate.dir };
+    replacements.push(replacement);
+    onTarget?.({ dataset, pack, disposition: original === null ? 'awaiting' : 'replaced', archiveEvidence, replacement });
   }
   return {
     format: 'domains.compact-history-build.v1',

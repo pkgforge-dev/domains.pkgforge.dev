@@ -6,21 +6,23 @@ import { link, lstat, mkdir, mkdtemp, open, readFile, rmdir, unlink } from 'node
 import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { FACTS_MAX_BYTES, FACTS_TITLE } from '@domains/adapter';
-import { dayOf, QUARANTINED_INPUTS_ANNOTATION } from '@domains/compact';
+import { CREATED_ANNOTATION, dayOf, DEFAULT_SORT_ROWS, LAYER_MEDIA_TYPE, QUARANTINED_INPUTS_ANNOTATION, RUN_ANNOTATION, SOURCE_ANNOTATION } from '@domains/compact';
 import { fileDigest } from '@domains/compact/node';
 import { artifactType, DIGEST, MANIFEST_LIMIT_BYTES, parseManifest, TITLE } from '@domains/ghcr';
-import { IDX_TITLE, partTitle, VERIFY_ANNOTATIONS } from '@domains/pack';
-import { QUARANTINE_ANNOTATION, TIER_ANNOTATION, validatePack } from '@domains/root';
+import { IDX_TITLE, partTitle, TIME_IDX_TITLE, timePartTitle, VERIFY_ANNOTATIONS } from '@domains/pack';
+import { QUARANTINE_ANNOTATION, TIER_ANNOTATION, validatePack, validateRoot } from '@domains/root';
 import { readPaused } from '../ghcr/rate.mjs';
-import { Fault } from '../root/lib.mjs';
+import { Fault, LAYER_MAX_BYTES, readRootJson, UsageError } from '../root/lib.mjs';
 import { blobSource } from '../verify-pack.mjs';
-import { HISTORY_PLAN_FORMAT } from './history-plan.mjs';
+import { auditFeedScope, HISTORY_PLAN_FORMAT } from './history-plan.mjs';
+import { bitsOf } from './hour.mjs';
 import { IDX_MAX_BYTES } from './plan.mjs';
 
 export const HISTORY_CHUNK_BYTES = 4 * 1024 * 1024;
 const MANIFEST = 'manifest.json';
 const UNSAFE_PATH = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 const DATASETS = ['domains', 'feed'];
+const HOUR_ANNOTATIONS = new Set([...Object.values(VERIFY_ANNOTATIONS), CREATED_ANNOTATION, RUN_ANNOTATION, SOURCE_ANNOTATION, TIER_ANNOTATION]);
 const sameSpan = (a, b) => a.start === b.start && a.end === b.end;
 const isDigest = (value) => typeof value === 'string' && DIGEST.test(value);
 const describe = (bytes) => ({ digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`, size: bytes.byteLength });
@@ -110,6 +112,16 @@ async function directory(path, create = false) {
   if (info !== null && !info.isDirectory()) throw new Fault(`${path}: archive path must be a real directory`);
 }
 
+async function unaliasedArchivePath(path, create = false) {
+  const chain = [];
+  for (let directoryPath = path; ; directoryPath = dirname(directoryPath)) {
+    chain.push(directoryPath);
+    if (dirname(directoryPath) === directoryPath) break;
+  }
+  for (const segment of chain.reverse()) await directory(segment);
+  if (create) await directory(path, true);
+}
+
 async function existing(path) {
   const info = await statIfPresent(path);
   if (info !== null && !info.isFile()) throw new Fault(`${path}: archive path must be a regular file`);
@@ -120,6 +132,30 @@ function checkDescription(got, want, label) {
   if (got.size !== want.size || got.digest !== want.digest) throw new Fault(`${label}: expected ${want.size} B at ${want.digest}, read ${got.size} B at ${got.digest}`);
 }
 
+export function provisionalBits(registry, pack) {
+  const bits = bitsOf(registry, pack.sources, pack.tag);
+  if (registry.some((source) => bits.has(source.bit) && source.precision !== 'second')) throw new Fault(`${pack.tag}: provisional sources require second precision`);
+  return bits;
+}
+
+export function hourAnnotationProblem(manifest, pack) {
+  const annotations = manifest.annotations ?? {};
+  if (Object.keys(annotations).some((name) => !HOUR_ANNOTATIONS.has(name))) return 'hour has manifest annotations outside the ordinary hourly writer';
+  const precision = annotations[VERIFY_ANNOTATIONS.precision];
+  if (precision !== undefined && (precision !== 'second' || pack.sources.length !== 1)) return 'hour declares precision outside the ordinary hourly writer';
+  return null;
+}
+
+function checkHourManifest(archive, pack) {
+  const parts = [...pack.parts.map((_, index) => partTitle(index)), IDX_TITLE, ...(pack.time === undefined ? [] : [...pack.time.parts.map((_, index) => timePartTitle(index)), TIME_IDX_TITLE])];
+  if (!isDeepStrictEqual([...archive.layers.keys()], parts)) throw new Fault(`${pack.tag}: provisional manifest has unexpected layers or copy order`);
+  for (const [title, { mediaType }] of archive.layers) {
+    if (mediaType !== LAYER_MEDIA_TYPE) throw new Fault(`${pack.tag}/${title}: provisional copy layer requires media type ${LAYER_MEDIA_TYPE}`);
+  }
+  const problem = hourAnnotationProblem(archive.json, pack);
+  if (problem !== null) throw new Fault(`${pack.tag}: ${problem}`);
+}
+
 async function verifiedFile(path, want) {
   const info = await existing(path);
   if (info === null) return false;
@@ -128,7 +164,7 @@ async function verifiedFile(path, want) {
   return true;
 }
 
-function manifestLayers(bytes, { dataset, pack, key, facts }) {
+export function checkedArchiveManifest(bytes, dataset, pack) {
   const json = parseManifest(bytes, `${pack.tag} archive manifest`);
   const a = json.annotations ?? {};
   const A = VERIFY_ANNOTATIONS;
@@ -157,19 +193,26 @@ function manifestLayers(bytes, { dataset, pack, key, facts }) {
     }
     layers.set(title, layer);
   }
-  if (facts && a[QUARANTINED_INPUTS_ANNOTATION] !== undefined) throw new Fault(`${pack.tag}: recover separate canonical quarantine inputs before collecting this replay`);
   const keyLayers = [[IDX_TITLE, pack.idx], ...pack.parts.map((p, i) => [partTitle(i), p])];
-  for (const [title, want] of keyLayers) {
+  const timeLayers = pack.time === undefined ? [] : [[TIME_IDX_TITLE, pack.time.idx], ...pack.time.parts.map((p, i) => [timePartTitle(i), p])];
+  const foundTime = [...layers.keys()].filter((title) => title === TIME_IDX_TITLE || /^time\.part\.[0-9]{3,}$/.test(title));
+  if (foundTime.length !== timeLayers.length) throw new Fault(`${pack.tag}: immutable manifest disagrees with the planned time copy`);
+  for (const [title, want] of [...keyLayers, ...timeLayers]) {
     const layer = layers.get(title);
     if (layer === undefined) throw new Fault(`${pack.tag}: immutable manifest omits ${title}`);
     checkDescription(layer, want, `${pack.tag}/${title}`);
   }
+  return { json, layers, keyLayers, timeLayers };
+}
+
+export function archiveReplayLayers({ json, layers, keyLayers, timeLayers }, { pack, key, facts, time = false }) {
+  if (facts && json.annotations[QUARANTINED_INPUTS_ANNOTATION] !== undefined) throw new Fault(`${pack.tag}: recover separate canonical quarantine inputs before this replay`);
   if (!key) return [];
   if (pack.idx.size > IDX_MAX_BYTES) throw new Fault(`${pack.tag}/${IDX_TITLE}: layer exceeds the supported input size`);
+  if (time && pack.time?.idx.size > IDX_MAX_BYTES) throw new Fault(`${pack.tag}/${TIME_IDX_TITLE}: layer exceeds the supported input size`);
   const factsLayer = layers.get(FACTS_TITLE);
   if (facts && factsLayer?.size > FACTS_MAX_BYTES) throw new Fault(`${pack.tag}/${FACTS_TITLE}: layer exceeds the supported input size`);
-  if (facts && factsLayer !== undefined) keyLayers.push([FACTS_TITLE, factsLayer]);
-  return keyLayers;
+  return [...keyLayers, ...(time ? timeLayers : []), ...(facts && factsLayer !== undefined ? [[FACTS_TITLE, factsLayer]] : [])];
 }
 
 async function immutableManifest(path, pack, reader, deps) {
@@ -216,13 +259,39 @@ async function install(path, want, write) {
 }
 
 export async function collectHistory(plan, output, reader, { preflight = false, log = () => undefined } = {}) {
-  const packs = [...archivePacks(plan)];
+  return collectArchive([...archivePacks(plan)], output, reader, { preflight, log });
+}
+
+export async function collectHistoryHours({ ref, rootFile, registry }, output, reader, { preflight = false, log = () => undefined } = {}) {
+  if (!isDigest(ref)) throw new UsageError('--ref needs an immutable root digest');
+  await unaliasedArchivePath(resolve(output));
+  const local = await existing(rootFile);
+  if (local === null) throw new UsageError(`${rootFile}: supply the pinned root.json bytes`);
+  if (local.size > LAYER_MAX_BYTES) throw new Fault(`${rootFile}: root.json exceeds ${LAYER_MAX_BYTES} B`);
+  const { digest, root } = await readRootJson(reader, ref, { log }, { localBytes: await readFile(rootFile) });
+  const { span, downstream } = auditFeedScope(validateRoot(root));
+  const day = dayOf(span.end.slice(0, 10));
+  const packs = [];
+  const deferred = [];
+  for (const pack of downstream) {
+    if (pack.span.start >= day.end) deferred.push({ tag: pack.tag, digest: pack.manifest, reason: 'needs intervening exact day evidence' });
+    else if (pack.count > DEFAULT_SORT_ROWS) deferred.push({ tag: pack.tag, digest: pack.manifest, reason: 'exceeds the local time-copy sort bound' });
+    else {
+      provisionalBits(registry, pack);
+      packs.push({ dataset: 'feed', pack, key: true, time: true, provisional: true });
+    }
+  }
+  const report = await collectArchive(packs, output, reader, { preflight, log, checkDirectory: unaliasedArchivePath });
+  return { root: { digest, seq: root.root_seq }, day: day.date, hours: packs.map(({ pack }) => ({ tag: pack.tag, digest: pack.manifest })), deferred, ...report };
+}
+
+async function collectArchive(packs, output, reader, { preflight, log, checkDirectory = directory }) {
   const root = resolve(output);
-  await directory(root);
+  await checkDirectory(root);
   // Finish path and root-descriptor validation before any manifest request.
   for (const { pack } of packs) {
     const dir = join(root, pack.tag);
-    await directory(dir);
+    await checkDirectory(dir);
     await existing(join(dir, MANIFEST));
   }
   const pending = [];
@@ -244,7 +313,9 @@ export async function collectHistory(plan, output, reader, { preflight = false, 
     const { pack } = item;
     const dir = join(root, pack.tag);
     const manifest = await immutableManifest(join(dir, MANIFEST), pack, reader, deps);
-    const layers = manifestLayers(manifest.bytes, item);
+    const archive = checkedArchiveManifest(manifest.bytes, item.dataset, pack);
+    if (item.provisional) checkHourManifest(archive, pack);
+    const layers = archiveReplayLayers(archive, item);
     report.files += 1;
     report.bytes += manifest.desc.size;
     if (manifest.present) report.reused += 1;
@@ -267,11 +338,11 @@ export async function collectHistory(plan, output, reader, { preflight = false, 
     if (!preflight && (!manifest.present || blobs.length > 0)) pending.push({ pack, dir, manifest: manifest.present ? null : manifest, blobs });
   }
   if (!Number.isSafeInteger(report.bytes)) throw new Fault('historical archive byte count exceeds the supported integer range');
-  if (preflight) return report;
+  if (preflight || pending.length === 0) return report;
 
-  await directory(root, true);
+  await checkDirectory(root, true);
   for (const { pack, dir, manifest, blobs } of pending) {
-    await directory(dir, true);
+    await checkDirectory(dir, true);
     if (manifest !== null) {
       if (await install(join(dir, MANIFEST), manifest.desc, (handle) => handle.writeFile(manifest.bytes))) report.installed += 1;
       else report.reused += 1;

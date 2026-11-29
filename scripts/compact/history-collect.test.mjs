@@ -123,6 +123,20 @@ async function call(f, argv) {
 
 const collect = (f, ...flags) => call(f, ['collect', '--plan', f.planPath, '--out', f.archive, ...flags]);
 
+test('date-bounded collect keeps its existing media handling for an exact replay input', async (t) => {
+  const f = await fixture(t);
+  const archived = manifest(f.prior, {
+    layers: f.prior.json.layers.map((layer) => (layer.annotations[TITLE] === IDX_TITLE ? { ...layer, mediaType: 'text/plain' } : layer)),
+  });
+  const { repo } = entryOf(archived).pack;
+  f.manifests.set(`${repo}/${archived.digest}`, Buffer.from(archived.text));
+  f.plan.earlier = [entryOf(archived).pack];
+  f.save();
+  const result = await collect(f);
+  assert.equal(result.code, 0, result.error);
+  assert.deepEqual(readFileSync(join(f.archive, archived.tag, IDX_TITLE)), Buffer.from(archived.idx));
+});
+
 test('collect preflight counts immutable weekly inputs, then bounded reads install only replay files and target manifests', async (t) => {
   const f = await fixture(t, { week: true, large: true });
   const preflight = await collect(f, '--preflight');
