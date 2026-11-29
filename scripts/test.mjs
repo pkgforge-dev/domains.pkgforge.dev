@@ -26,9 +26,10 @@ import { cpus, tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT } from './files.mjs';
-import { parseArgs } from './lib/args.mjs';
+import { parseCliArgs } from './lib/args.mjs';
 
-const args = parseArgs(process.argv.slice(2));
+const args = parseCliArgs(process.argv.slice(2), 'test');
+if (args === null) process.exit(2);
 const where = args._[0] ?? '.';
 const dir = resolve(ROOT, where);
 if (!existsSync(dir) || !statSync(dir).isDirectory()) {

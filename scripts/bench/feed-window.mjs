@@ -49,7 +49,7 @@ import { key as keyOf, loadPsl, normalise, split } from '@domains/names';
 import { DEFAULT_RECORDS_PER_BLOCK, FEED_CODEC, FEED_SUSPECT, FEED_SUSPECT_CERT, FEED_TIME_CODEC, MemorySink, PackReader } from '@domains/pack';
 import { nodeCompress, writerId } from '@domains/pack/node';
 import { ROOT } from '../files.mjs';
-import { parseArgs } from '../lib/args.mjs';
+import { ArgsSyntaxError, parseArgs } from '../lib/args.mjs';
 
 export const SCHEMA = 'domains.bench.feed-window.v3';
 export const MAX_BLOCKS_A_PAGE = 40;
@@ -404,7 +404,7 @@ export async function main(argv = process.argv.slice(2), run = bench) {
   try {
     flags = parseFlags(argv);
   } catch (error) {
-    if (!(error instanceof UsageError)) throw error;
+    if (!(error instanceof UsageError) && !(error instanceof ArgsSyntaxError)) throw error;
     console.error(`feed-window bench: ${error.message}`);
     return 2;
   }

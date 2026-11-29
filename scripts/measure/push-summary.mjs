@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT } from '../files.mjs';
-import { parseArgs } from '../lib/args.mjs';
+import { ArgsSyntaxError, parseArgs } from '../lib/args.mjs';
 
 export const SCHEMA = 'domains.measure.push.v1';
 export const RESULT_SCHEMA = 'domains.measure.push-summary.v1';
@@ -387,11 +387,17 @@ const OPTIONS = new Set(['_', 'run', 'file', 'repo', 'out', 'require']);
 
 // The command line; returns the exit code. `spawn`, `log` and `err` are seams for the test.
 export function main(argv, { spawn = spawnSync, log = console.log, err = console.error } = {}) {
-  const args = parseArgs(argv);
   const fail = (msg) => {
     err(`push-summary: ${msg}`);
     return 2;
   };
+  let args;
+  try {
+    args = parseArgs(argv);
+  } catch (error) {
+    if (!(error instanceof ArgsSyntaxError)) throw error;
+    return fail(error.message);
+  }
   const unknown = Object.keys(args).filter((k) => !OPTIONS.has(k));
   if (unknown.length || args._.length) return fail(`unknown argument ${unknown.length ? `--${unknown[0]}` : args._[0]}`);
   if (Boolean(args.run) === Boolean(args.file)) return fail('give exactly one of --run RUN_ID and --file PATH');

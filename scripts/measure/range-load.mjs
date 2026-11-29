@@ -75,7 +75,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { quantile } from '../../probes/worker/src/gaps.ts';
 import { DEFAULT_REPO, LIMITS } from '../../probes/worker/src/range.ts';
-import { parseArgs } from '../lib/args.mjs';
+import { ArgsSyntaxError, parseArgs } from '../lib/args.mjs';
 
 export const SCHEMA = 'domains.measure.range-load.v1';
 export const RESULT_SCHEMA = 'domains.measure.range-load.result.v1';
@@ -626,7 +626,7 @@ export async function main(argv, { stdout = process.stdout, stderr = process.std
   try {
     flags = parseFlags(argv);
   } catch (err) {
-    if (!(err instanceof UsageError)) throw err;
+    if (!(err instanceof UsageError) && !(err instanceof ArgsSyntaxError)) throw err;
     stderr.write(`range-load: ${err.message}\n${USAGE}\n`);
     return 2;
   }

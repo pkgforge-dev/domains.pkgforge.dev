@@ -39,7 +39,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { iscPresent, SCHEMA as POLL_SCHEMA, whoisdsPresent } from './feed-poll.mjs';
 
 export const RESULT_SCHEMA = 'dom-012-feed-times/1';
@@ -568,7 +568,8 @@ const USAGE = 'usage: node scripts/measure/feed-times.mjs [--download] [--polls 
 export function main(argv, deps = {}) {
   const log = deps.log ?? console.log;
   const err = deps.err ?? console.error;
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'feed-times', err);
+  if (args === null) return 2;
   const days = args.days === undefined ? 7 : Number(args.days);
   const maxBracketMin = args['max-bracket-min'] === undefined ? 30 : Number(args['max-bracket-min']);
   const fromMs = typeof args.from === 'string' ? Date.parse(args.from) : null;

@@ -17,7 +17,7 @@
 //   node scripts/measure/groups.mjs --psl FILE --input SORTED.tsv   prints the histogram as JSON
 // Exit codes: 0 counted, 1 the input is not a sorted record file, 2 could not run.
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { loadPsl } from './psl.mjs';
 import { createSplitter } from './regdoms.mjs';
 import { RecordError, readRecords } from './revlabel.mjs';
@@ -63,7 +63,8 @@ export function groupHistogram(sorted, named = new Map(), top = 25) {
 }
 
 async function main(argv) {
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'groups');
+  if (args === null) return 2;
   if (typeof args.psl !== 'string' || typeof args.input !== 'string') {
     console.error('usage: node scripts/measure/groups.mjs --psl FILE --input SORTED.tsv');
     return 2;

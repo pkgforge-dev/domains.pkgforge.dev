@@ -31,7 +31,7 @@
 //   node scripts/measure/revlabel.mjs IN OUT [--gzip]   one record line per name of IN; prints the counts as JSON
 // Exit codes: 0 written, 2 could not run.
 import { domainToASCII, pathToFileURL } from 'node:url';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { createByteWriter, forEachLineOfFile } from './thc-lines.mjs';
 import { createRawStats } from './thcstat.mjs';
 
@@ -262,7 +262,8 @@ export async function readRecords(path, fn) {
 }
 
 async function main(argv) {
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'revlabel');
+  if (args === null) return 2;
   const [inPath, outPath] = args._;
   if (!inPath || !outPath) {
     console.error('usage: node scripts/measure/revlabel.mjs IN OUT [--gzip]');

@@ -23,7 +23,7 @@
 // Exit codes: 0 counted, 1 the input is not a sorted record file, 2 could not run.
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { createF64, h53, sampleLimit, sortUnique } from './f64cmp.mjs';
 import { loadPsl, regKeyCached } from './psl.mjs';
 import { RecordError, readRecords, reverseName } from './revlabel.mjs';
@@ -147,7 +147,8 @@ export function createSplitter(psl, { capacity = 1 << 20, sampleBits = 0 } = {})
 }
 
 async function main(argv) {
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'regdoms');
+  if (args === null) return 2;
   if (typeof args.psl !== 'string' || typeof args.input !== 'string') {
     console.error('usage: node scripts/measure/regdoms.mjs --psl FILE --input SORTED.tsv [--json OUT]');
     return 2;

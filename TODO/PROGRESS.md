@@ -41,6 +41,7 @@ the only one.
 - Built the dormant `oi-cs` adapter and verified its original 214-message Snappy replay in Node and workerd. The ordinary runner verified both indexed segments and prepared their shared raw lane object. Its `--no-push` summary reports raw preparation separately from segment verification. Independent regressions verify the bootstrap offset and broker-proven quiet windows. Live drain, recovery and coverage proof remain due (DOM-036).
 - Published the November 26 WhoisDS path capture and its payload anchor on `fa95240`. A same-digest hosted resume skipped the source stage and returned the same receipt. Independent anonymous reads verified both manifests, the 588,935 B ZIP and the decoded payload identity (DOM-028). [Capture](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233331044/attempts/1) and [resume](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233486211/attempts/1).
 - Built the dormant names-tile diagnostic and replayed three original gzip captures under Chrome v3 list 98.9 in Node and workerd. The source registry records all three operators. Tile coverage and root admission await the cursor, publication and hosted proofs in DOM-037.
+- Prepared and checked a correction to the shared CLI parser. DOM-013 records the local tests. Release verification remains due.
 
 ## What is in progress
 

@@ -78,7 +78,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT } from '../files.mjs';
-import { parseArgs, repeatedFlag } from '../lib/args.mjs';
+import { ArgsSyntaxError, parseArgs, repeatedFlag } from '../lib/args.mjs';
 
 export const EXIT = Object.freeze({ ok: 0, broken: 1, usage: 2, internal: 70 });
 export const CLOCKS = Object.freeze(['actions-schedule', 'actions-chain', 'worker', 'none']);
@@ -403,7 +403,7 @@ export async function main(argv, deps = {}) {
     const verbs = { start, due, sleep: sleepVerb };
     return await verbs[args.verb](args, d);
   } catch (e) {
-    if (e instanceof UsageError) {
+    if (e instanceof UsageError || e instanceof ArgsSyntaxError) {
       d.err(`chain: ${e.message}\n${USAGE}`);
       return EXIT.usage;
     }

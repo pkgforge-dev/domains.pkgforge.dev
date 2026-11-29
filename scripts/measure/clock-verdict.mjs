@@ -44,7 +44,7 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { ROOT } from '../files.mjs';
 import { readClock } from '../ingest/chain.mjs';
-import { parseArgs, repeatedFlag } from '../lib/args.mjs';
+import { ArgsSyntaxError, parseArgs, repeatedFlag } from '../lib/args.mjs';
 import { RULE } from './clock-gaps.mjs';
 
 export const HOURS = 48;
@@ -229,7 +229,7 @@ export function main(argv, { stdout = process.stdout, stderr = process.stderr, n
   try {
     flags = parseFlags(argv);
   } catch (err) {
-    if (!(err instanceof UsageError)) throw err;
+    if (!(err instanceof UsageError) && !(err instanceof ArgsSyntaxError)) throw err;
     stderr.write(`clock-verdict: ${err.message}\n${USAGE}\n`);
     return 2;
   }

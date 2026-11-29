@@ -64,7 +64,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { quantile, WORKER } from '../../probes/worker/src/gaps.ts';
 import { ROOT } from '../files.mjs';
-import { parseArgs, repeatedFlag } from '../lib/args.mjs';
+import { ArgsSyntaxError, parseArgs, repeatedFlag } from '../lib/args.mjs';
 import { MANIFEST_FORMAT } from './make-sample-pack.mjs';
 import { redactHost } from './range-load.mjs';
 
@@ -634,7 +634,7 @@ export async function main(argv, { stdout = process.stdout, stderr = process.std
   try {
     flags = parseFlags(argv);
   } catch (err) {
-    if (!(err instanceof UsageError)) throw err;
+    if (!(err instanceof UsageError) && !(err instanceof ArgsSyntaxError)) throw err;
     stderr.write(`decode-cpu: ${err.message}\n${USAGE}\n`);
     return 2;
   }

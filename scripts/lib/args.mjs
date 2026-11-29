@@ -5,13 +5,23 @@
 // not enumerable: no flag can be it, and a listing of the keys never shows it.
 const REPEATED = Symbol('repeated');
 
-export function parseArgs(argv) {
+export class UsageError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'UsageError';
+  }
+}
+
+export class ArgsSyntaxError extends UsageError {}
+
+export function parseArgs(argv, UsageErrorType = ArgsSyntaxError) {
   const out = { _: [] };
   const repeated = [];
   Object.defineProperty(out, REPEATED, { value: repeated, enumerable: false });
   const set = (k, v) => {
-    if (k !== '_' && Object.hasOwn(out, k) && !repeated.includes(k)) repeated.push(k);
-    out[k] = v;
+    if (k === '_' || k === '__proto__') throw new UsageErrorType(`reserved flag --${k}`);
+    if (Object.hasOwn(out, k) && !repeated.includes(k)) repeated.push(k);
+    Object.defineProperty(out, k, { value: v, writable: true, enumerable: true, configurable: true });
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -29,6 +39,17 @@ export function parseArgs(argv) {
     }
   }
   return out;
+}
+
+// Report syntax errors at CLI entry points that return their own exit status.
+export function parseCliArgs(argv, command, report = console.error) {
+  try {
+    return parseArgs(argv);
+  } catch (error) {
+    if (!(error instanceof ArgsSyntaxError)) throw error;
+    report(`${command}: ${error.message}`);
+    return null;
+  }
 }
 
 // The first flag of parseArgs's result given twice, or null.

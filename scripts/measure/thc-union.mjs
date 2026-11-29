@@ -37,7 +37,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { checkSortedUnique, F64Error, readF64, sampleLimit } from './f64cmp.mjs';
 import { RESULT_FORMAT, STAGES, STAT_FORMAT } from './thc-day.mjs';
 import { gapsOf, ListingError, readListing } from './thc-list.mjs';
@@ -281,7 +281,8 @@ export function union(stats, { listing = null } = {}) {
 }
 
 function main(argv) {
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'thc-union');
+  if (args === null) return 2;
   if (typeof args.in !== 'string' || typeof args.out !== 'string') {
     console.error('usage: node scripts/measure/thc-union.mjs --in DIR --out RESULT.json [--listing LISTING.json]');
     return 2;

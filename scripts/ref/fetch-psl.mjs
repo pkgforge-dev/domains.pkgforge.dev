@@ -29,7 +29,7 @@
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { loadPsl, PslError } from '../../packages/names/src/psl.ts';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { USER_AGENT } from '../lib/user-agent.mjs';
 
 export const DEFAULT_URL = 'https://publicsuffix.org/list/public_suffix_list.dat';
@@ -103,7 +103,8 @@ function writeAtomic(path, bytes) {
 }
 
 async function main(argv) {
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'fetch-psl');
+  if (args === null) return 2;
   if (args._.length > 0 || args.url === true || args.out === true) {
     console.error('usage: node scripts/ref/fetch-psl.mjs [--url URL] [--out FILE]');
     return 2;

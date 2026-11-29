@@ -41,7 +41,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { crc32, inflateRawSync } from 'node:zlib';
 import { BLOCK_SIZES, ENTRY_BYTES, HEAD_BYTES, hex32, MAX_BLOCKS, readSampleEntries, readSampleHead, samplePackKey, writeSampleHead } from '../../probes/worker/src/decode.ts';
-import { parseArgs } from '../lib/args.mjs';
+import { ArgsSyntaxError, parseArgs } from '../lib/args.mjs';
 import { BlockError, createBlockEncoder, decodeBlock } from './blockenc.mjs';
 import { MAX_RECORD, normaliseInto, normaliseName, REFUSALS } from './revlabel.mjs';
 import { forEachLineBytes } from './thc-lines.mjs';
@@ -279,7 +279,7 @@ export async function main(argv, { stdin = process.stdin, stdout = process.stdou
   try {
     flags = parseFlags(argv);
   } catch (err) {
-    if (!(err instanceof UsageError)) throw err;
+    if (!(err instanceof UsageError) && !(err instanceof ArgsSyntaxError)) throw err;
     stderr.write(`make-sample-pack: ${err.message}\n${USAGE}\n`);
     return 2;
   }

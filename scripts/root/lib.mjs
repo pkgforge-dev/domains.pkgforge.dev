@@ -38,7 +38,10 @@ import { canonical, checkForward, checkSourcesLayer, packFromManifest, RootError
 import { isNotPublic } from '../ghcr/check-public.mjs';
 import { ATTEMPTS, excerpt, LOGIN_TIMEOUT_S, NOT_FOUND, main as pushMain, READ_TIMEOUT_S, READBACK_ATTEMPTS, RETRY_PAUSE_S } from '../ghcr/push.mjs';
 import { RATE_CAPS_S, RATE_LIMITED, RateLimitError, readPaused, realSleep, underRateLimit } from '../ghcr/rate.mjs';
+import { UsageError } from '../lib/args.mjs';
 import { blobSource } from '../verify-pack.mjs';
+
+export { UsageError };
 
 export const EXIT = Object.freeze({ ok: 0, fault: 1, usage: 2, replaced: 3, private: 4, internal: 70 });
 export const ROOT_REPO = repoOf('root');
@@ -55,13 +58,6 @@ const RUN_ATTEMPT = /^[1-9][0-9]{0,8}$/;
 // HEADs at once when the next root's packs are checked.
 export const HEAD_CONCURRENCY = 8;
 const TITLE = 'org.opencontainers.image.title';
-
-export class UsageError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = 'UsageError';
-  }
-}
 
 // A new temporary directory PREFIX-XXXXXX under `base` (RUNNER_TEMP), else the
 // system's. A base that is no usable directory is UsageError, exit 2: the

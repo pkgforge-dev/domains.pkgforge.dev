@@ -15,7 +15,7 @@
 // Exit codes: 0 counted, 2 could not run (no file, or a gzip stream that does not check).
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { forEachLineOfFile } from './thc-lines.mjs';
 
 // addBytes(buf, start, end) takes one line without its '\n'; add(line) takes it
@@ -75,7 +75,8 @@ export function createRawStats() {
 }
 
 async function main(argv) {
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'thcstat');
+  if (args === null) return 2;
   const [file] = args._;
   if (!file) {
     console.error('usage: node scripts/measure/thcstat.mjs FILE.txt.gz [--json OUT]');

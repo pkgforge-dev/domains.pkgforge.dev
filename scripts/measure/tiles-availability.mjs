@@ -54,7 +54,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { createClient, errorText, USER_AGENT } from './ct-tiles.mjs';
 import { fetchLogList, logRows } from './ct-logs.mjs';
 import { DEFAULT_STATES, pickLogs, probeLog } from './tiles-probe.mjs';
@@ -778,7 +778,8 @@ function verdictMain(args, deps) {
 // `deps` replaces the network, `gh`, the clock or the log in a test; the
 // command line passes none.
 export async function main(argv, deps = {}) {
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'tiles-availability', (message) => (deps.err ?? console.error)(message));
+  if (args === null) return 2;
   if (args.verdict !== undefined) return verdictMain(args, deps);
   const err = deps.err ?? console.error;
   const once = args.once === true;

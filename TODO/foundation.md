@@ -49,6 +49,7 @@ An entry that copies from it reads the file at `https://raw.githubusercontent.co
   - The commit after it, 69eff0d, passed too: run 40714161675, `success 69eff0d18c8f9048561d03b68e07a029f7cbac77`.
   - The local Prove re-ran at 2026-10-28T15:19:24Z, each exit code read unpiped: `node scripts/test.mjs packages/testkit --name "workerd"` exits 0 with 14 tests, `node scripts/test.mjs packages/core` exits 0 with 26 tests, and `npm run typecheck` exits 0. The planted defects are recorded in the Built bullet.
   - Gate part (c): the wave's three lenses, door sweep, guard mutation and claim audit, ran on this entry's files before the commit, and their findings are fixed in it.
+- **Correction 2026-11-29T11:23Z:** Reserved flag names in the shared parser could replace the positional array or escape an unknown flag check. The parser refuses both names and keeps ordinary options enumerable. `node --test scripts/lib/args.test.mjs scripts/lib/args-cli.test.mjs` passed 67 tests on Windows with Node 26.13.0. Read-only subprocesses verified concise diagnostics with exit 2 for 61 commands and exit 1 for the order generator. Removing either reservation in an isolated copy made its regression test exit 1. The full release gate and independent review remain due.
 
 ## DOM-014 — Workflow policy check and pinned installers
 

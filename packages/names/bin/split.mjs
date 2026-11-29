@@ -18,7 +18,7 @@
 // name, the list cannot be read, or it is not a list).
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from '../../../scripts/lib/args.mjs';
+import { parseCliArgs } from '../../../scripts/lib/args.mjs';
 import { loadPsl, normalise, PslError, split } from '../src/index.ts';
 
 export const DEFAULT_PSL = new URL('../test/fixtures/psl-2026-10-27.dat', import.meta.url);
@@ -32,7 +32,8 @@ export function line(input, psl) {
 }
 
 async function main(argv) {
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'split');
+  if (args === null) return 2;
   if (args._.length === 0 || args.psl === true) {
     console.error('usage: node packages/names/bin/split.mjs [--psl FILE] NAME...');
     return 2;

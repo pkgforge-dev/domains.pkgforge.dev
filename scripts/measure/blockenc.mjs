@@ -24,7 +24,7 @@
 import { closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { brotliCompressSync, constants, deflateRawSync, inflateRawSync, zstdCompressSync } from 'node:zlib';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { RecordError, readRecords } from './revlabel.mjs';
 import { createByteWriter } from './thc-lines.mjs';
 
@@ -214,7 +214,8 @@ export async function verifyPack(packPath, sortedPath) {
 }
 
 async function main(argv) {
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'blockenc');
+  if (args === null) return 2;
   const [input, per] = args._;
   if (!input) {
     console.error('usage: node scripts/measure/blockenc.mjs SORTED.tsv [PER] [--compare]');

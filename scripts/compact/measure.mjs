@@ -55,7 +55,7 @@ import { writeFeedPack } from '@domains/feed';
 import { tierTag } from '@domains/ghcr';
 import { DEFAULT_RECORDS_PER_BLOCK, DOMAINS_CODEC, FEED_CODEC, IDX_TITLE, NAMES_CODEC, NEW_NAME_CODEC, sha256Hex, TIME_IDX_TITLE, writePack } from '@domains/pack';
 import { nodeCompress, writerId } from '@domains/pack/node';
-import { parseArgs } from '../lib/args.mjs';
+import { ArgsSyntaxError, parseArgs } from '../lib/args.mjs';
 import { EPOCH_MS, PSL, rootOf } from './fixture.mjs';
 
 export const EXIT = Object.freeze({ ok: 0, fault: 1, usage: 2, internal: 70 });
@@ -412,7 +412,7 @@ async function run(argv, { out = console.log, err = console.error, now }) {
     else out(JSON.stringify(result(a, now)));
     return EXIT.ok;
   } catch (e) {
-    if (e instanceof UsageError) {
+    if (e instanceof UsageError || e instanceof ArgsSyntaxError) {
       err(`measure: ${e.message}\n${USAGE}`);
       return EXIT.usage;
     }

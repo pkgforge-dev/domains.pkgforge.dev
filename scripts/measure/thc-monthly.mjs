@@ -43,7 +43,7 @@ import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { USER_AGENT } from '../lib/user-agent.mjs';
 
 export const SCHEMA = 'thc-monthly/1';
@@ -1023,7 +1023,11 @@ function verdictCommand(file) {
 }
 
 async function main() {
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseCliArgs(process.argv.slice(2), 'could not run');
+  if (args === null) {
+    process.exitCode = 2;
+    return;
+  }
   if (args.verdict !== undefined) {
     if (typeof args.verdict !== 'string') {
       console.error('could not run: --verdict FILE');

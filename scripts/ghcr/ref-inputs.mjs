@@ -47,7 +47,7 @@ import { SourceError, validateBits, validateRegistry } from '../../packages/adap
 import { PslError } from '../../packages/names/src/psl.ts';
 import { refTag, SOURCE_URL } from '../../packages/ghcr/src/layout.ts';
 import { ROOT } from '../files.mjs';
-import { parseArgs } from '../lib/args.mjs';
+import { ArgsSyntaxError, parseArgs } from '../lib/args.mjs';
 import { checkList, DEFAULT_URL as PSL_URL, download, FetchError } from '../ref/fetch-psl.mjs';
 
 export const EXIT = Object.freeze({ ok: 0, failed: 1, usage: 2, internal: 70 });
@@ -254,7 +254,12 @@ export async function main(argv, deps = {}) {
   try {
     return await run(argv, deps);
   } catch (e) {
-    (deps.err ?? console.error)(`ref-inputs: internal error: ${e?.stack ?? e}`);
+    const err = deps.err ?? console.error;
+    if (e instanceof ArgsSyntaxError) {
+      err(`ref-inputs: ${e.message}\n${USAGE}`);
+      return EXIT.usage;
+    }
+    err(`ref-inputs: internal error: ${e?.stack ?? e}`);
     return EXIT.internal;
   }
 }

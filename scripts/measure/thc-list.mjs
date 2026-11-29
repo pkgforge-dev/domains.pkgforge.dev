@@ -18,7 +18,7 @@
 // Exit codes: 0 planned, 1 the listing does not hold DAY or cannot be read as a listing, 2 could not run.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 
 export class ListingError extends Error {
   constructor(message) {
@@ -95,7 +95,8 @@ export function readListing(path) {
 }
 
 function main(argv) {
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'thc-list');
+  if (args === null) return 2;
   if (typeof args.listing !== 'string' || typeof args.day !== 'string') {
     console.error('usage: node scripts/measure/thc-list.mjs --listing FILE --day DAY [--matrix true|false] [--github-output FILE]');
     return 2;

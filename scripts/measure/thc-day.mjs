@@ -45,7 +45,7 @@ import { basename, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { USER_AGENT } from '../lib/user-agent.mjs';
 import { BlockError, verifyPack, writePack } from './blockenc.mjs';
 import { F64Error, writeF64 } from './f64cmp.mjs';
@@ -425,7 +425,8 @@ function verdictMain(path) {
 }
 
 async function main(argv) {
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'thc-day');
+  if (args === null) return 2;
   if (typeof args.stage === 'string') return childMain(args);
   if (typeof args.verdict === 'string') return verdictMain(args.verdict);
   try {

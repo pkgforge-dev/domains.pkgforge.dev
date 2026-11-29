@@ -16,7 +16,7 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ROOT } from '../files.mjs';
-import { parseArgs } from '../lib/args.mjs';
+import { ArgsSyntaxError, parseArgs } from '../lib/args.mjs';
 import { ZONESTREAM_HOST, ZONESTREAM_PORT } from './kafka-client.mjs';
 
 export const DEFAULT_DATA = '.tmp/measure/DOM-004';
@@ -59,7 +59,7 @@ export function resolveData(arg) {
 
 // The parsed arguments and the three flags every script takes.
 export function commonArgs(argv) {
-  const args = parseArgs(argv);
+  const args = parseArgs(argv, UsageError);
   if (args.host !== undefined && typeof args.host !== 'string') throw new UsageError('--host needs a name');
   return {
     args,
@@ -83,7 +83,7 @@ export const writeJson = (path, value) => writeFileAtomic(path, `${JSON.stringif
 // True when the module at url is the script node was started with.
 export const isMain = (url) => Boolean(process.argv[1]) && url === pathToFileURL(process.argv[1]).href;
 
-// Runs main(argv) and sets the exit code: main's own number, 2 for a UsageError,
+// Runs main(argv) and sets the exit code: main's own number, 2 for bad arguments,
 // 1 for any other error. It sets process.exitCode rather than calling
 // process.exit, which can cut short output still queued for a pipe.
 export async function run(name, main) {
@@ -91,6 +91,6 @@ export async function run(name, main) {
     process.exitCode = (await main(process.argv.slice(2))) ?? 0;
   } catch (e) {
     console.error(`${name}: ${e.message}`);
-    process.exitCode = e instanceof UsageError ? 2 : 1;
+    process.exitCode = e instanceof UsageError || e instanceof ArgsSyntaxError ? 2 : 1;
   }
 }

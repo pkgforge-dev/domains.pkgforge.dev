@@ -10,11 +10,11 @@
 //
 //   node scripts/todo/next.mjs           the waves
 //   node scripts/todo/next.mjs --json    machine-readable
-// Exit: 0 printed · 1 the dependencies form a cycle (check 8 also fails).
+// Exit: 0 printed · 1 invalid arguments or a dependency cycle (check 8 also fails for a cycle).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { ID_PREFIX, parseRows, PRIORITIES, TODO_DIR } from './count.mjs';
 
 const ID_RE = new RegExp(`\\b${ID_PREFIX}-\\d{3}\\b`, 'g');
@@ -35,7 +35,11 @@ export function buildWaves(pending, deps) {
 }
 
 function main() {
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseCliArgs(process.argv.slice(2), 'todo next');
+  if (args === null) {
+    process.exitCode = 1;
+    return;
+  }
   const rows = parseRows(readFileSync(join(TODO_DIR, 'INDEX.md'), 'utf8'));
   const files = new Map();
   const section = (r) => {

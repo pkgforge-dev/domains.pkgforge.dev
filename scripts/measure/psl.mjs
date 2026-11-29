@@ -22,7 +22,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { domainToASCII, pathToFileURL } from 'node:url';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { reverseName } from './revlabel.mjs';
 
 export class PslError extends Error {
@@ -187,7 +187,8 @@ export function split(trie, name) {
 }
 
 function main(argv) {
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'psl');
+  if (args === null) return 2;
   if (typeof args.check !== 'string') {
     console.error('usage: node scripts/measure/psl.mjs --check FILE');
     return 2;

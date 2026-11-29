@@ -41,7 +41,7 @@ export class UsageError extends Error {}
 
 // The flags, checked. Throws UsageError.
 export function parseFlags(argv) {
-  const a = parseArgs(argv);
+  const a = parseArgs(argv, UsageError);
   const str = (k) => (typeof a[k] === 'string' ? a[k] : undefined);
   for (const k of ['url', 'input', 'out', 'hours']) if (a[k] === true) throw new UsageError(`--${k} needs a value`);
   const url = str('url');

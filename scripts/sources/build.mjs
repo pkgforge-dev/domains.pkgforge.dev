@@ -26,7 +26,7 @@ import { pathToFileURL } from 'node:url';
 import { BITS_PATH, REGISTRY_PATH, readBits, readSourceFiles } from '../../packages/adapter/node/files.ts';
 import { buildRegistry, renderRegistry, SourceError } from '../../packages/adapter/src/validate.ts';
 import { ROOT } from '../files.mjs';
-import { parseArgs } from '../lib/args.mjs';
+import { ArgsSyntaxError, parseArgs } from '../lib/args.mjs';
 
 const USAGE = 'usage: node scripts/sources/build.mjs [--check] [--root DIR]';
 
@@ -57,7 +57,14 @@ function writeAtomic(path, text) {
 }
 
 function main(argv) {
-  const args = parseArgs(argv);
+  let args;
+  try {
+    args = parseArgs(argv);
+  } catch (error) {
+    if (!(error instanceof ArgsSyntaxError)) throw error;
+    console.error(`sources: ${error.message}\n${USAGE}`);
+    return 2;
+  }
   const known = new Set(['_', 'check', 'root']);
   if (args._.length > 0 || Object.keys(args).some((k) => !known.has(k)) || (args.check !== undefined && args.check !== true) || args.root === true) {
     console.error(USAGE);

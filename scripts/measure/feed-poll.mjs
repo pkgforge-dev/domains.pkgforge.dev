@@ -45,7 +45,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from '../lib/args.mjs';
+import { parseCliArgs } from '../lib/args.mjs';
 import { USER_AGENT } from '../lib/user-agent.mjs';
 
 export const SCHEMA = 'dom-012-poll/1';
@@ -400,7 +400,8 @@ const USAGE = 'usage: node scripts/measure/feed-poll.mjs --out FILE [--polls 34]
 // `deps` replaces the network, the clock or the log in a test; the command line
 // passes none.
 export async function main(argv, deps = {}) {
-  const args = parseArgs(argv);
+  const args = parseCliArgs(argv, 'feed-poll');
+  if (args === null) return 2;
   const polls = args.polls === undefined ? 34 : Number(args.polls);
   const intervalMin = args['interval-min'] === undefined ? 10 : Number(args['interval-min']);
   const start = typeof args.start === 'string' && args.start !== '' ? Date.parse(args.start) : Date.now();

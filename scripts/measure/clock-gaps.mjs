@@ -68,7 +68,7 @@ export class UsageError extends Error {}
 
 // The flags, checked. Throws UsageError.
 export function parseFlags(argv) {
-  const a = parseArgs(argv);
+  const a = parseArgs(argv, UsageError);
   const str = (k) => (typeof a[k] === 'string' ? a[k] : undefined);
   const workflow = str('workflow');
   const event = str('event');
