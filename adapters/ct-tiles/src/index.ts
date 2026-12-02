@@ -36,12 +36,18 @@ function tilePath(tile: number, width: number): string {
   return `tile/names/${index}${width === TILE_WIDTH ? "" : `.p/${width}`}`;
 }
 
+export function resolvePinnedTile(list: LogList, request: TileRequest) {
+  const log = list.select(request.logId);
+  const url = new URL(tilePath(request.tile, request.width), log.monitoringUrl).href;
+  const entryStart = request.tile * TILE_WIDTH;
+  return { log, url, entryStart, entryEnd: entryStart + request.width };
+}
+
 // One explicit coordinate under a verified list. Checkpoint ownership and
 // deciding which entries belong to a source window are callers' work.
 export async function readPinnedTile(list: LogList, request: TileRequest, psl: Psl, get: WireGet, expectedWireSha256?: string) {
   if (expectedWireSha256 !== undefined && !/^[0-9a-f]{64}$/.test(expectedWireSha256)) throw new Error("invalid pinned wire SHA-256");
-  const log = list.select(request.logId);
-  const url = new URL(tilePath(request.tile, request.width), log.monitoringUrl).href;
+  const { log, url } = resolvePinnedTile(list, request);
   const reply = await get(url);
   const tile = await readNamesTile(reply, {
     source: log.source,

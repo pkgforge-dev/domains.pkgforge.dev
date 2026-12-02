@@ -133,7 +133,7 @@ export class WriteFault extends Error {
 }
 
 const sha = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
-const partName = (n) => `raw.${String(n).padStart(3, '0')}`;
+export const partName = (n) => `raw.${String(n).padStart(3, '0')}`;
 
 // The records as they stream to the pack writer, each key shown to the facts'
 // walk. The walk's answer is read once writePackFiles has held the keys to

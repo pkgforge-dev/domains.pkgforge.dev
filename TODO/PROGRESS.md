@@ -54,7 +54,7 @@ the only one.
 | DOM-027 | exact feed reconciliation for the admitted ISC inputs |
 | DOM-028 | indexed WhoisDS day attribution and the Cenk and Hagezi rolling-source evidence |
 | DOM-036 | the bounded cross-window sample, hosted drain and recovery, and root and public provenance proof before lane activation |
-| DOM-037 | closed source windows and cursor ownership, verified raw and partner segments, hosted drain, and root and public proof before lane activation |
+| DOM-037 | closed source windows and cursor ownership, digest-pinned OCI recovery and partner segments, hosted drain, and root and public proof before lane activation |
 | DOM-042 | release discovery, serial verified chunk publication, guarded root admission, and hosted and anonymous archive proof |
 
 DOM-046 is open and waits on DOM-047 and DOM-058 (ruling 10).
