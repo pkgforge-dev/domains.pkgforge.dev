@@ -1,0 +1,188 @@
+# DOM-042. This workflow exclusively owns the obs monthly archive tags.
+name: THC monthly archive
+run-name: THC monthly ${{ inputs.stage }} ${{ inputs.month }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Read a source prefix, produce a full plan, or publish an exact plan
+        type: choice
+        options: [probe, plan, publish]
+        default: probe
+        required: true
+      month:
+        description: Data month, YYYY-MM
+        type: string
+        required: true
+      release_path:
+        description: Exact Hugging Face release path for probe or plan
+        type: string
+      archive_bytes:
+        description: Exact compressed byte count for probe or plan
+        type: string
+      prefix_sha256:
+        description: Optional expected SHA-256 of the first MiB for probe
+        type: string
+      plan_run:
+        description: Successful plan workflow run ID for publish
+        type: string
+      plan_artifact:
+        description: Exact artifact ID from the plan run attempt for publish
+        type: string
+      plan_sha256:
+        description: Canonical plan SHA-256 for publish
+        type: string
+      month_tag:
+        description: Exact base or content-hashed revision month tag for publish
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: rev-monthly
+  queue: max
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  LC_ALL: C
+  MONTHLY_MONTH: ${{ inputs.month }}
+  MONTHLY_RELEASE_PATH: ${{ inputs.release_path }}
+  MONTHLY_BYTES: ${{ inputs.archive_bytes }}
+  MONTHLY_PREFIX_SHA: ${{ inputs.prefix_sha256 }}
+  MONTHLY_PLAN_RUN: ${{ inputs.plan_run }}
+  MONTHLY_PLAN_ASSET: ${{ inputs.plan_artifact }}
+  MONTHLY_PLAN_SHA: ${{ inputs.plan_sha256 }}
+  MONTHLY_TAG: ${{ inputs.month_tag }}
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main' && (inputs.stage == 'probe' || inputs.stage == 'plan')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Probe or plan the fixed public source
+        env:
+          MONTHLY_STAGE: ${{ inputs.stage }}
+        run: node scripts/rdns/mirror.mjs "$MONTHLY_STAGE"
+
+      - name: Upload source prefix evidence
+        if: inputs.stage == 'probe'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thc-monthly-probe-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rev-monthly/probe.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+      - name: Upload the canonical plan
+        id: plan
+        if: inputs.stage == 'plan'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thc-monthly-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rev-monthly/monthly-plan.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+      - name: Record the exact plan artifact
+        if: inputs.stage == 'plan'
+        env:
+          PLAN_ARTIFACT_ID: ${{ steps.plan.outputs.artifact-id }}
+        run: |
+          printf 'Plan run %s, attempt %s, artifact ID %s, producer commit %s\n' \
+            "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$PLAN_ARTIFACT_ID" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  prepare:
+    if: github.ref == 'refs/heads/main' && inputs.stage == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      plan_json: ${{ steps.selected.outputs.plan_json }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Check the exact plan artifact and producer attempt
+        env:
+          MONTHLY_ACTIONS_READ: ${{ github.token }}
+        run: node scripts/rdns/mirror.mjs check-producer
+
+      - name: Download the selected immutable plan artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          repository: pkgforge-dev/domains.pkgforge.dev
+          run-id: ${{ inputs.plan_run }}
+          artifact-ids: ${{ inputs.plan_artifact }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/rev-monthly/incoming
+
+      - name: Validate the independent plan digest and exact month target
+        id: selected
+        run: node scripts/rdns/mirror.mjs prepare
+
+  mirror:
+    if: github.ref == 'refs/heads/main' && inputs.stage == 'publish'
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Install pinned ORAS
+        timeout-minutes: 8
+        run: |
+          scripts/install-oras "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Publish missing archive objects and read their manifests anonymously
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          MONTHLY_PLAN_JSON: ${{ needs.prepare.outputs.plan_json }}
+        run: node scripts/rdns/mirror.mjs publish
+
+      - name: Upload the public manifest receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: thc-monthly-receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rev-monthly/receipt.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30

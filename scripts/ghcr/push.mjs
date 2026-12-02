@@ -499,6 +499,7 @@ async function pushIn(work, plan, files, deps) {
 // One push: the plan checked, run in a temporary directory, and that directory
 // (which holds the registry config) removed whatever happened.
 export async function push(plan, deps) {
+  if (plan.repo === repoOf('obs') && plan.tag.startsWith('thc-rdns.')) throw new UsageError('THC monthly archive tags are reserved for the serialized rev-monthly workflow');
   const files = planFiles(plan.files);
   const env = deps.env;
   if (!env.GITHUB_ACTOR) throw new UsageError('GITHUB_ACTOR is not set: the login is the workflow actor');

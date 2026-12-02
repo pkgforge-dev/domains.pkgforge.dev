@@ -92,8 +92,8 @@ record guard refuses an order that lists an entry before an open dependency.
    Raw tile identity precedes recovery of the corresponding names and domains pair.
 6. **THC's monthly database and the reverse routes (DOM-042 to DOM-046).** The
    mirror (DOM-042) and the packs (DOM-043) precede the routes (DOM-044).
-   Both mirror passes and the publication core have local coverage. Hosted
-   publication and anonymous archive verification precede the pack build. The monthly
+   Both mirror passes and the dispatch workflow have local coverage. Hosted
+   source, publication and anonymous archive proofs precede the pack build. The monthly
    watcher (DOM-045) automates the next month. The CNAME source
    (DOM-046) is open and waits on the measurements of DOM-047 and DOM-058
    (ruling 10): THC's monthly file has no CNAME column, so the route answers
