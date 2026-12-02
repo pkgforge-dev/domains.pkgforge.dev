@@ -10,11 +10,12 @@ import { USER_AGENT } from '../lib/user-agent.mjs';
 
 export const CHUNK_BYTES = 4 * 1024 ** 3;
 export const MAX_CHUNKS = 100; // The chunk tag suffix is .c00 through .c99.
-const MAX_DECODED_BYTES = 1024 ** 4;
-const PASS_DEADLINE_MS = 330 * 60 * 1000;
-const RESOLVE_BASE = 'https://huggingface.co/buckets/IP-THC-ORG/Datasets/resolve/';
+export const MAX_DECODED_BYTES = 1024 ** 4;
+export const PASS_DEADLINE_MS = 330 * 60 * 1000;
+export const RESOLVE_BASE = 'https://huggingface.co/buckets/IP-THC-ORG/Datasets/resolve/';
 // The primary route measured by DOM-042. Other regional origins are unmeasured.
-const CONTENT_ORIGIN = 'https://us.aws.cdn.hf.co';
+export const CONTENT_ORIGIN = 'https://us.aws.cdn.hf.co';
+export const MONTHLY_PLAN_SCHEMA = 'domains.thc-rdns-mirror-plan.v1';
 const REDIRECT = new Set([301, 302, 303, 307, 308]);
 const TRANSIENT = new Set(['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ERR_STREAM_PREMATURE_CLOSE']);
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -38,7 +39,7 @@ function deadline(signal, ms) {
   return signal === undefined ? timer : AbortSignal.any([signal, timer]);
 }
 
-function releasePath(month, path) {
+export function releasePath(month, path) {
   const parts = /^(\d{4})\/([1-9]|1[0-2])\/rdns-([a-z]{3,4})\.csv\.gz$/.exec(path);
   if (!parts) throw new MonthlyError('invalid monthly release path');
   const [, year, dirMonth, name] = parts;
@@ -47,6 +48,8 @@ function releasePath(month, path) {
   if (dataMonth === 0 || month !== `${dataYear}-${String(dataMonth).padStart(2, '0')}`) throw new MonthlyError('path does not describe the requested data month');
   return path;
 }
+
+export const isLoopback = (url) => url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname) && !url.username && !url.password;
 
 const asIso = (value) => new Date(value).toISOString().replace('.000Z', 'Z');
 
@@ -168,9 +171,8 @@ function resolveIdentity(headers, bytes) {
 export function monthlySource({ resolveBase = RESOLVE_BASE, contentOrigin = CONTENT_ORIGIN, idleMs = 300_000, maxHeadRetries = 2, maxResumes = 5 } = {}) {
   const base = new URL(resolveBase);
   const origin = new URL(contentOrigin);
-  const loopback = (url) => url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname) && !url.username && !url.password;
   const production = base.href === RESOLVE_BASE && origin.href === `${CONTENT_ORIGIN}/`;
-  if (!production && !(loopback(base) && loopback(origin) && base.pathname.endsWith('/') && !base.search && !base.hash)) throw new MonthlyError('invalid monthly source origins');
+  if (!production && !(isLoopback(base) && isLoopback(origin) && base.pathname.endsWith('/') && !base.search && !base.hash)) throw new MonthlyError('invalid monthly source origins');
   integer(idleMs, 'HTTP idle limit', 1, 300_000);
   integer(maxHeadRetries, 'HEAD retry limit', 0, 2);
   integer(maxResumes, 'transport resume limit', 0, 5);
@@ -466,7 +468,7 @@ export async function inspectMonthlyRelease(release, { source = monthlySource(),
   if (expectedSha256 !== undefined && archive.sha256 !== expectedSha256) throw new MonthlyError('compressed SHA-256 differs from its independent pin');
   if (expectedRecords !== undefined && profile.records !== expectedRecords) throw new MonthlyError('decoded record count differs from its independent pin');
   return {
-    plan: { schema: 'domains.thc-rdns-mirror-plan.v1', source: pin, archive, gzip: gzip.summary(), csv: profile, chunkBytes, chunks },
+    plan: { schema: MONTHLY_PLAN_SCHEMA, source: pin, archive, gzip: gzip.summary(), csv: profile, chunkBytes, chunks },
     fetchedAt: asIso(Date.now()),
   };
 }

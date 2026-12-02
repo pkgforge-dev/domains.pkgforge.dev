@@ -89,8 +89,10 @@ record guard refuses an order that lists an entry before an open dependency.
    (DOM-040) read. Name-level newness (DOM-041) comes last because it is
    censored for about 200 days.
 6. **THC's monthly database and the reverse routes (DOM-042 to DOM-046).** The
-   mirror (DOM-042) and the packs (DOM-043) precede the routes (DOM-044). The
-   monthly watcher (DOM-045) automates the next month. The CNAME source
+   mirror (DOM-042) and the packs (DOM-043) precede the routes (DOM-044).
+   Both local mirror passes have fixture coverage. Hosted publication and
+   anonymous archive verification precede the pack build. The monthly
+   watcher (DOM-045) automates the next month. The CNAME source
    (DOM-046) is open and waits on the measurements of DOM-047 and DOM-058
    (ruling 10): THC's monthly file has no CNAME column, so the route answers
    `unsupported-by-source` until one of them shows CNAME records.

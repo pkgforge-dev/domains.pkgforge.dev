@@ -46,6 +46,7 @@ the only one.
 - Built the dormant names-tile diagnostic and replayed three original gzip captures under Chrome v3 list 98.9 in Node and workerd. The source registry records all three operators. Tile coverage and root admission await the cursor, publication and hosted proofs in DOM-037.
 - Prepared and checked a correction to the shared CLI parser. DOM-013 records the local tests. Release verification remains due.
 - Built the read-only first pass for the THC monthly archive. Loopback and independent fixtures verified the pinned read, resume, gzip and CSV checks and exact chunk planning. A September metadata check established the current primary CDN and release validators (DOM-042).
+- Verified the THC monthly archive's serial second pass with loopback ranges and a local registry fixture. Resume bound each chunk to its approved OCI target, and the upload callback read verified bytes from the original staging handle (DOM-042).
 
 ## What is in progress
 
@@ -57,7 +58,7 @@ the only one.
 | DOM-028 | indexed WhoisDS day attribution and the Cenk and Hagezi rolling-source evidence |
 | DOM-036 | the hosted cross-window sample and its exact pins, hosted drain and recovery, and root and public provenance proof before lane activation |
 | DOM-037 | closed source windows and cursor ownership, digest-pinned OCI recovery and partner segments, hosted drain, and root and public proof before lane activation |
-| DOM-042 | release discovery, serial verified chunk publication, guarded root admission, and hosted and anonymous archive proof |
+| DOM-042 | release discovery, workflow-owned writes and public readback, guarded root admission, and hosted and anonymous archive proof |
 
 DOM-046 is open and waits on DOM-047 and DOM-058 (ruling 10).
 
