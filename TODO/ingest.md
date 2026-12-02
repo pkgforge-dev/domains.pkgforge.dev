@@ -1407,6 +1407,17 @@ Evidence tags. MEASURED names the command and the UTC time. READ names the URL o
 
 - **READ 2026-12-02 (September lower-tier metadata):** On root 1482 at `sha256:54dab0121076b6c16a2791655b4b4fba42a59c41a0d455c9a6288b04a6a51723`, the tier planner marked all 30 September days ready for names and domains. The September 7, 14 and 21 weeks waited for full day-tier coverage. The September names and domains month also waited for lower-tier coverage. The feed planner skipped those weeks and the month because its corpus begins October 25. The check used root metadata and the tier planner without reading pack indexes or parts.
 
+- **MEASURED 2026-12-02T14:20Z (local Week 47 replay):** Archived root 1346 and plan `sha256:bd5df591cba885a48267c2260aa41df827cf1f56dadb6454c815a16a1ffcc82d` bind November 16–22. The guarded child and supervisor exited 0 in 6,562.108 child seconds. The disk-backed query held 41,627,353 keys and recorded 450,581 prior block visits across 23 groups. Peak sampled private memory was 1,222,676,480 B and peak output was 2,241,414,777 B. Minimum observed host free memory was 32,918,548,480 B against an 8 GiB floor. Minimum drive free space was 72,233,959,424 B against a 25 GiB floor. An independent check bound all 24 stage receipts and rehashed all 343,755,135 B of candidate layers.
+
+  | Local proposal | OCI manifest SHA-256 | Records |
+  | --- | --- | ---: |
+  | `domains-w-2026w47-r2` | `3f3c510bb454d02433f72521c31a12ffb2d56e7d0ef26c7e28304c20b09fce16` | 42,493,407 |
+  | `feed-w-2026w47-r2` | `988685ea8f21ea1c2fffa30302aaa2b309ab3f9890749630b96eb6be199a1fd6` | 4,262,044 |
+
+  Both proposals are unpublished. The November 18 gap and November 19 quarantine stock comparisons, exact candidate audit, and 12 pinned later feeds remain due.
+
+- **Correction 2026-12-02 (target archive evidence):** The Week 47 domains callback reported `awaiting/missing-manifest` after the changed-target branch skipped the original lookup. The archived domains manifest was present and independently verified at `sha256:d42c5ee6d8f0eda6b3407871735869a28a2a91adf3c2156af1f4fe37a0fb90b5`. The builder checks the original manifest when a caller requests the target outcome. A verified manifest alone yields `replaced/manifest-only` for a changed candidate. A missing manifest yields `awaiting/missing-manifest`. The regression failed on the old label and passed with 33 focused tests after the correction.
+
 ## DOM-036 — oi-cs: OpenINTEL's certstream names
 
 - **Status:** partial

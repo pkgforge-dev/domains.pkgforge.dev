@@ -148,13 +148,15 @@ uses them as retained membership inputs on later dates. A gap inside a
 multi-day domains pack needs separate reconstruction evidence.
 
 The original manifest comparison includes the feed time copy and
-summary descriptors. Each exact target's `archiveEvidence` says which
-original files were checked. `manifest-only` records descriptor
-comparison. `manifest-and-key-index` records verified use of the
-original key copy as replay input. `missing-manifest` leaves the
-original comparison awaiting. `completeExactReplay` describes the
-exact day rebuild and its target dispositions. Check `archiveEvidence`
-for the scope of each original target check.
+summary descriptors. When a caller requests target outcomes, the
+builder checks the archived manifest for each domains and feed target,
+including changed domains targets that consume late overlays. Each
+target's `archiveEvidence` says which original files were checked.
+`manifest-only` records descriptor comparison.
+`manifest-and-key-index` records verified use of the original key copy
+as replay input. `missing-manifest` leaves the original comparison
+awaiting. `completeExactReplay` describes the exact day rebuild and
+its target dispositions.
 
 For provisional hours on the day immediately after the exact span, the
 audit can verify the original hour's key copy and any time copy, then

@@ -15,7 +15,7 @@ import { BLOB_HOST } from '@domains/testkit';
 import { BIT, blobsOf, dayNo, domain, entryOf, PSL, REGISTRY, secs, segment, tierPack, writeDir } from '../../packages/compact/test/daily-helpers.ts';
 import { pack } from '../../packages/root/test/helpers.ts';
 import { registry } from '../root/fixture.mjs';
-import { entryOfOutput } from './history-build.mjs';
+import { buildHistory, entryOfOutput } from './history-build.mjs';
 import { main } from './history.mjs';
 
 const utc = (day) => `2026-11-${String(day).padStart(2, '0')}T00:00:00Z`;
@@ -153,6 +153,33 @@ async function readRows(dir, copy, codec) {
     await opened.close();
   }
 }
+
+test('changed domains target evidence distinguishes a verified archived manifest from an absent one', async (t) => {
+  for (const weekManifests of [true, false]) {
+    const f = await fixture(t, { weekManifests });
+    const planned = await call(f.planArgs);
+    assert.equal(planned.code, 0, planned.text);
+    const { plan } = read(join(f.planDir, 'history-plan.json'));
+    const target = plan.targets.find(({ dataset, pack }) => dataset === 'domains' && pack.span.start === utc(2));
+    assert.ok(target);
+    const original = join(f.inputDir, target.pack.tag);
+    if (weekManifests) assert.deepEqual(readdirSync(original), ['manifest.json']);
+    else assert.equal(existsSync(join(original, 'manifest.json')), false);
+    mkdirSync(f.resultDir);
+    const outcomes = [];
+    const result = await buildHistory(plan, f.inputDir, f.resultDir, REGISTRY, { run: '1', onTarget: (outcome) => outcomes.push(outcome) });
+    const outcome = outcomes.find(({ pack }) => pack.tag === target.pack.tag);
+    assert.ok(outcome);
+    assert.equal(outcome.dataset, 'domains');
+    assert.deepEqual(outcome.pack, target.pack);
+    assert.equal(outcome.archiveEvidence, weekManifests ? 'manifest-only' : 'missing-manifest');
+    assert.equal(outcome.disposition, weekManifests ? 'replaced' : 'awaiting');
+    assert.equal(result.publicationReady, false);
+    const replacement = result.replacements.find(({ old }) => old[0].manifest === target.pack.manifest);
+    assert.deepEqual(outcome.replacement, replacement);
+    assert.ok(replacement.old.length > 1);
+  }
+});
 
 test('historical replay binds exact archived days, retracts downstream keys and assembles original spans locally', async (t) => {
   const f = await fixture(t);

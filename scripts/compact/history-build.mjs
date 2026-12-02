@@ -461,8 +461,8 @@ export async function buildHistory(history, inputDir, out, registry, { run: runI
       throw new Fault(`${pack.tag}: rebuilt pack does not preserve the original span and sources`);
     }
     const consumed = dataset === 'domains' ? history.replay.filter((d) => target.days.includes(d.date)).flatMap((d) => d.domains.filter((p) => p.tier === 'seg')) : [];
-    // A full audit checks the old feed's manifest even when row changes make
-    // equivalence impossible. Ordinary builds may propose a candidate without it.
+    // A target callback asks for the original manifest evidence even when
+    // the candidate changed. Ordinary builds may propose a candidate without it.
     const compareOld =
       consumed.length === 0 &&
       next.pack.sha256 === pack.pack.sha256 &&
@@ -470,7 +470,7 @@ export async function buildHistory(history, inputDir, out, registry, { run: runI
       next.key_min === pack.key_min &&
       next.key_max === pack.key_max &&
       isDeepStrictEqual(next.sources, pack.sources);
-    const original = compareOld || (onTarget !== undefined && dataset === 'feed') ? archivedManifest(inputDir, dataset, pack, verified, true) : null;
+    const original = compareOld || onTarget !== undefined ? archivedManifest(inputDir, dataset, pack, verified, true) : null;
     const archiveEvidence = original === null ? 'missing-manifest' : original.read.has(IDX_TITLE) ? 'manifest-and-key-index' : 'manifest-only';
     if (compareOld && equivalentOriginal(candidate, original)) {
       onTarget?.({ dataset, pack, disposition: 'equivalent', archiveEvidence });
