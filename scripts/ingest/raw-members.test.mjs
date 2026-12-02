@@ -6,11 +6,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { parseRecording, replayFetch } from '@domains/adapter';
+import { artifactType, repoOf, SOURCE_URL, TITLE } from '@domains/ghcr';
 import { loadPsl } from '@domains/names';
 import { resolvePinnedTile, tileHeaders, verifyLogList } from '../../adapters/ct-tiles/src/index.ts';
 import { USER_AGENT } from '../lib/user-agent.mjs';
-import { verifyCtTileRaw, writeCtTileRaw } from './ct-tile-raw.mjs';
-import { verifyRawMembers, writeRawMembers } from './raw-members.mjs';
+import { verifyCtTileRaw, verifyCtTileRawOci, writeCtTileRaw } from './ct-tile-raw.mjs';
+import { verifyRawMembers, verifyRawMembersOci, writeRawMembers } from './raw-members.mjs';
 import { MEMBERS_TITLE, rawMembersJson } from './writer.mjs';
 
 const fixtures = new URL('../../adapters/ct-tiles/test/fixtures/', import.meta.url);
@@ -329,4 +330,224 @@ test('the writer preserves a conflicting existing path and rejects a source that
   await assert.rejects(writeRawMembers({ ...spec, openMember: () => Buffer.alloc(full.body.length) }), /expected length and SHA-256/);
   assert.equal(existsSync(join(directory, MEMBERS_TITLE)), false);
   await assert.rejects(verifyRawMembers(spec), /held without members.json/);
+});
+
+const obs = repoOf('obs');
+const oci = 'application/vnd.oci.image.manifest.v1+json';
+const obsPath = `/v2/${obs}`;
+const rawTag = 'raw-ct-geomys.20261129t063000z.20261129t070000z';
+const ann = 'dev.pkgforge.domains.';
+const parser = 'ct-tiles/1';
+const logListUrl = 'https://www.gstatic.com/ct/log_list/v3/log_list.json';
+const address = (body) => `sha256:${sha(body)}`;
+
+function rawOci(t, { samples, largePart, partBytes, change, wrongTag, wrongManifest, wrongBlob, wrongLength, shortBlob, moveTag } = {}) {
+  const full = exactSample(cases[1]);
+  const tiles = samples ?? [full, partialOf(full)];
+  const source = full.source;
+  const spans = [];
+  let offset = 0;
+  for (const tile of tiles) {
+    const { fields, length, sha256 } = rawMember(tile);
+    spans.push({ ...fields, length, sha256, offset });
+    offset += length;
+  }
+  const payload = largePart ?? Buffer.concat(tiles.map(({ body }) => body));
+  if (largePart !== undefined) spans.splice(0, spans.length, { offset: 0, length: largePart.length, sha256: sha(largePart) });
+  const files = new Map();
+  for (let at = 0; at < payload.length; at += partBytes ?? payload.length) {
+    const title = `raw.${String(files.size).padStart(3, '0')}`;
+    files.set(title, payload.subarray(at, at + (partBytes ?? payload.length)));
+  }
+  const index = Buffer.from(rawMembersJson(source, window, spans));
+  files.set(MEMBERS_TITLE, index);
+  const manifest = {
+    schemaVersion: 2,
+    mediaType: oci,
+    artifactType: artifactType('raw'),
+    config: { mediaType: 'application/vnd.oci.empty.v1+json', digest: address('{}'), size: 2, data: 'e30=' },
+    layers: [...files].map(([title, body]) => ({
+      mediaType: title === MEMBERS_TITLE ? 'application/json' : 'application/octet-stream',
+      digest: address(body),
+      size: body.length,
+      annotations: { [TITLE]: title },
+    })),
+    annotations: {
+      'org.opencontainers.image.source': SOURCE_URL,
+      'org.opencontainers.image.created': window.end,
+      [`${ann}source`]: source,
+      [`${ann}span.start`]: window.start,
+      [`${ann}span.end`]: window.end,
+      [`${ann}bytes`]: String(payload.length),
+      [`${ann}sha256`]: sha(payload),
+      [`${ann}members`]: String(spans.length),
+      [`${ann}adapter`]: 'ct-tiles',
+      [`${ann}parser`]: parser,
+      [`${ann}url`]: logListUrl,
+      [`${ann}fetched`]: '2026-11-29T07:01:00Z',
+      [`${ann}run`]: '914',
+    },
+  };
+  change?.(manifest);
+  const bytes = Buffer.from(JSON.stringify(manifest));
+  const digest = address(bytes);
+  const manifestHeaders = { 'content-type': oci, 'content-length': String(bytes.length), 'docker-content-digest': digest };
+  const alternate = `sha256:${'0'.repeat(64)}`;
+  const requests = [];
+  let heads = 0;
+  function respond(input, request) {
+    const url = new URL(input);
+    const headers = new Headers(request.headers);
+    const { method } = request;
+    const range = headers.get('range');
+    assert.equal(headers.get('user-agent'), USER_AGENT);
+    requests.push({ method, host: url.hostname, path: url.pathname, range });
+    if (url.hostname === 'ghcr.io') {
+      assert.equal(headers.get('authorization'), 'Bearer QQ==');
+      if (url.pathname === `${obsPath}/manifests/${rawTag}` && method === 'HEAD') {
+        heads += 1;
+        const tagDigest = wrongTag || (moveTag && heads > 1) ? alternate : digest;
+        return new Response(null, { headers: { ...manifestHeaders, 'docker-content-digest': tagDigest } });
+      }
+      if (url.pathname === `${obsPath}/manifests/${digest}` && method === 'GET') {
+        return new Response(wrongManifest ? Buffer.concat([bytes, Buffer.from(' ')]) : bytes, { headers: manifestHeaders });
+      }
+      const layer = manifest.layers.find((l) => url.pathname === `${obsPath}/blobs/${l.digest}`);
+      assert.ok(layer, `unexpected registry path ${url.pathname}`);
+      const blobUrl = new URL(`https://pkg-containers.githubusercontent.com/${layer.digest}`);
+      blobUrl.searchParams.set('se', new Date(Date.now() + 300_000).toISOString());
+      return new Response(null, { status: 307, headers: { location: blobUrl.href } });
+    }
+    assert.equal(url.hostname, 'pkg-containers.githubusercontent.com');
+    assert.equal(headers.has('authorization'), false);
+    const layer = manifest.layers.find((l) => url.pathname === `/${l.digest}`);
+    const title = layer.annotations[TITLE];
+    const body = Buffer.from(files.get(title));
+    if (title === wrongBlob) body[0] ^= 1;
+    const [, from, to] = /^bytes=(\d+)-(\d+)$/.exec(range);
+    const size = body.length + (title === wrongLength ? 1 : 0);
+    return new Response(body.subarray(Number(from), Number(to) + (title === shortBlob ? 0 : 1)), { status: 206, headers: { 'content-range': `bytes ${from}-${to}/${size}` } });
+  }
+  t.mock.method(globalThis, 'fetch', respond);
+  const limits = partBytes === undefined ? undefined : { partBytes };
+  return { digest, index, manifest, payload, requests, options: { source, window, list, psl, tiles: tiles.map(({ tile }) => tile), limits } };
+}
+
+test('the anonymous OCI reader verifies the pinned manifest, index and both payload layers without a spool', async (t) => {
+  const capture = rawOci(t, { partBytes: 6000 });
+  const result = await verifyCtTileRawOci({ ...capture.options, digest: capture.digest });
+  assert.equal(result.tag, rawTag);
+  assert.equal(result.manifestDigest, capture.digest);
+  assert.equal(result.bytes, capture.payload.length);
+  assert.equal(result.members, 2);
+  assert.equal(result.payloadSha256, sha(capture.payload));
+  assert.equal(result.indexSha256, sha(capture.index));
+  assert.deepEqual(
+    result.layers,
+    capture.manifest.layers.map(({ annotations, ...layer }) => ({ ...layer, title: annotations[TITLE] })),
+  );
+  assert.deepEqual(
+    capture.requests.map(({ host, method, path }) => [host, method, path]),
+    [
+      ['ghcr.io', 'HEAD', `${obsPath}/manifests/${rawTag}`],
+      ['ghcr.io', 'GET', `${obsPath}/manifests/${capture.digest}`],
+      ...[...capture.manifest.layers.slice(-1), ...capture.manifest.layers.slice(0, -1)].flatMap(({ digest }) => [
+        ['ghcr.io', 'GET', `${obsPath}/blobs/${digest}`],
+        ['pkg-containers.githubusercontent.com', 'GET', `/${digest}`],
+      ]),
+      ['ghcr.io', 'HEAD', `${obsPath}/manifests/${rawTag}`],
+    ],
+  );
+});
+
+test('an OCI raw tag or manifest with a different digest fails before any blob request', async (t) => {
+  for (const fault of ['wrongTag', 'wrongManifest']) {
+    const capture = rawOci(t, { [fault]: true });
+    await assert.rejects(verifyCtTileRawOci({ ...capture.options, digest: capture.digest }), fault === 'wrongTag' ? /raw capture tag/ : { code: 'integrity' });
+    assert.equal(capture.requests.length, fault === 'wrongTag' ? 1 : 2);
+    t.mock.restoreAll();
+  }
+  const capture = rawOci(t);
+  await assert.rejects(verifyCtTileRawOci({ ...capture.options, digest: rawTag }), /full OCI manifest digest/);
+  assert.equal(capture.requests.length, 0);
+});
+
+test('a different OCI index, layer order, or source manifest annotation fails before any blob request', async (t) => {
+  for (const [change, error] of [
+    [(m) => (m.layers.at(-1).digest = address('different index with the same payload')), /members.json digest/],
+    [(m) => m.layers.reverse(), /unexpected descriptor/],
+    [(m) => m.layers.push(m.layers[0]), /unexpected layer count/],
+    [(m) => (m.layers[0].mediaType = 'application/json'), /unexpected descriptor/],
+    [(m) => (m.layers[0].size += 1), /unexpected descriptor/],
+    [(m) => (m.annotations[`${ann}source`] = 'ct-le'), /disagrees with the plan/],
+    [(m) => (m.annotations[`${ann}parser`] = 'ct-tiles/2'), /disagrees with the plan/],
+    [(m) => (m.annotations[`${ann}members`] = '999999'), /disagrees with the plan/],
+  ]) {
+    const capture = rawOci(t, { partBytes: 6000, change });
+    await assert.rejects(verifyCtTileRawOci({ ...capture.options, digest: capture.digest }), error);
+    assert.equal(capture.requests.length, 2);
+    t.mock.restoreAll();
+  }
+});
+
+test('an OCI capture with the original payload still fails under a different valid consumed clip', async (t) => {
+  const capture = rawOci(t);
+  const [full, partial] = capture.options.tiles;
+  const tiles = [{ ...full, usedStart: full.usedStart + 1 }, partial];
+  await assert.rejects(verifyCtTileRawOci({ ...capture.options, tiles, digest: capture.digest }), /members.json digest/);
+  assert.equal(capture.requests.length, 2);
+});
+
+test('OCI readback distinguishes a corrupt index, corrupt payload, a false layer digest and a false aggregate hash', async (t) => {
+  for (const [fault, error, blobs] of [
+    [{ wrongBlob: MEMBERS_TITLE }, /does not match the canonical capture plan/, 1],
+    [{ wrongBlob: 'raw.000' }, /expected payload SHA-256/, 3],
+    [{ wrongLength: 'raw.000' }, /different total length/, 2],
+    [{ shortBlob: 'raw.000' }, { code: 'integrity' }, 2],
+    [{ change: (m) => (m.layers[0].digest = address('incorrect digest for the correct bytes')) }, /does not hash to its manifest digest/, 3],
+    [{ change: (m) => (m.annotations[`${ann}sha256`] = sha('wrong aggregate hash')) }, /does not hash to the manifest annotation/, 3],
+  ]) {
+    const capture = rawOci(t, { partBytes: 6000, ...fault });
+    await assert.rejects(verifyCtTileRawOci({ ...capture.options, digest: capture.digest }), error);
+    assert.equal(capture.requests.filter(({ range, host }) => range !== null && host === 'pkg-containers.githubusercontent.com').length, blobs);
+    t.mock.restoreAll();
+  }
+});
+
+test('OCI readback rechecks a tag that moved during the immutable blob reads', async (t) => {
+  const capture = rawOci(t, { moveTag: true });
+  await assert.rejects(verifyCtTileRawOci({ ...capture.options, digest: capture.digest }), /does not name/);
+  assert.equal(capture.requests.filter(({ method }) => method === 'HEAD').length, 2);
+  assert.equal(capture.requests.at(-1).method, 'HEAD');
+});
+
+test('OCI readback still inspects complete gzip members after the manifest and per-member byte checks', async (t) => {
+  const full = exactSample(cases[1]);
+  const twoGzipMembers = Buffer.concat(rows.map((row) => gzipSync(row)));
+  const partial = partialOf(full, { body: twoGzipMembers });
+  const capture = rawOci(t, { samples: [full, partial] });
+  await assert.rejects(verifyCtTileRawOci({ ...capture.options, digest: capture.digest }), { name: 'NamesTileError', code: 'gzip' });
+});
+
+test('OCI raw reads use bounded ranges and reuse only the part’s signed URL', async (t) => {
+  const length = 1_048_609;
+  const largePart = Buffer.alloc(length, 42);
+  const capture = rawOci(t, { largePart });
+  const hash = sha(largePart);
+  const identity = await verifyRawMembersOci({
+    source: capture.options.source,
+    window,
+    digest: capture.digest,
+    adapter: 'ct-tiles',
+    parser,
+    url: logListUrl,
+    members: [{ length, sha256: hash, fields: {} }],
+  });
+  assert.equal(identity.payloadSha256, hash);
+  const part = capture.manifest.layers[0].digest;
+  assert.equal(capture.requests.filter(({ path }) => path === `${obsPath}/blobs/${part}`).length, 1);
+  assert.deepEqual(
+    capture.requests.filter(({ path }) => path === `/${part}`).map(({ range }) => range),
+    ['bytes=0-1048575', 'bytes=1048576-1048608'],
+  );
 });

@@ -1,7 +1,8 @@
-// Bind the reusable local raw spool to named CT tiles. The caller holds the
+// Bind the reusable raw capture verifier to named CT tiles. The caller holds the
 // list pin, coordinates, entry intervals and original wire identities.
 import { readPinnedTile, resolvePinnedTile, TILE_WIRE_BYTES } from '../../adapters/ct-tiles/src/index.ts';
-import { RAW_MEMBER_LIMITS, verifyRawMembers, writeRawMembers } from './raw-members.mjs';
+import { LOG_LIST_URL } from '../ghcr/ref-inputs.mjs';
+import { RAW_MEMBER_LIMITS, verifyRawMembers, verifyRawMembersOci, writeRawMembers } from './raw-members.mjs';
 
 function byLog(a, b) {
   if (a.log_id === b.log_id) return 0;
@@ -77,4 +78,9 @@ export async function writeCtTileRaw({ get, ...options }) {
 
 export async function verifyCtTileRaw(options) {
   return verifyRawMembers(capture(options));
+}
+
+export async function verifyCtTileRawOci({ digest, ...options }) {
+  const { directory, openMember, ...spec } = capture(options);
+  return verifyRawMembersOci({ ...spec, digest, adapter: 'ct-tiles', parser: 'ct-tiles/1', url: LOG_LIST_URL });
 }
