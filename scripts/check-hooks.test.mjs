@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ROOT } from './files.mjs';
 import { findings, parseStaged } from './check-hooks.mjs';
+import { gitFixtureEnv } from './lib/git-fixture.mjs';
 
 const dirs = [];
 after(() => {
@@ -44,12 +45,12 @@ function scratchRepo() {
   copyFileSync(join(ROOT, 'scripts', 'check-hooks.mjs'), join(dir, 'scripts', 'check-hooks.mjs'));
   mkdirSync(join(dir, '.githooks'));
   writeFileSync(join(dir, '.githooks', 'commit-msg'), '#!/bin/sh\nexit 0\n');
-  execFileSync('git', ['init', '-q'], { cwd: dir });
+  execFileSync('git', ['init', '-q'], { cwd: dir, env: gitFixtureEnv() });
   return dir;
 }
 
 const run = (dir) => {
-  const r = spawnSync(process.execPath, ['scripts/check-hooks.mjs'], { cwd: dir, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['scripts/check-hooks.mjs'], { cwd: dir, encoding: 'utf8', env: gitFixtureEnv() });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 };
 
@@ -59,12 +60,12 @@ test('before the first git add the step passes with a note, and a staged hook wi
   assert.equal(before.status, 0, before.stderr);
   assert.match(before.stdout, /in the index yet/);
 
-  execFileSync('git', ['update-index', '--add', '--chmod=-x', '.githooks/commit-msg'], { cwd: dir });
+  execFileSync('git', ['update-index', '--add', '--chmod=-x', '.githooks/commit-msg'], { cwd: dir, env: gitFixtureEnv() });
   const plain = run(dir);
   assert.equal(plain.status, 1, `${plain.stdout}${plain.stderr}`);
   assert.match(plain.stderr, /FAIL \.githooks\/commit-msg is in the index as mode 100644/);
 
-  execFileSync('git', ['update-index', '--chmod=+x', '.githooks/commit-msg'], { cwd: dir });
+  execFileSync('git', ['update-index', '--chmod=+x', '.githooks/commit-msg'], { cwd: dir, env: gitFixtureEnv() });
   const fixed = run(dir);
   assert.equal(fixed.status, 0, `${fixed.stdout}${fixed.stderr}`);
   assert.match(fixed.stdout, /1 file\(s\) under \.githooks\/ carry the executable bit/);

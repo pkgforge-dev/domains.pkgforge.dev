@@ -12,6 +12,7 @@ import { after, test } from 'node:test';
 import { ROOT } from './files.mjs';
 import { STEPS } from './gate.mjs';
 import { passesOf } from './lib/gated.mjs';
+import { gitFixtureEnv } from './lib/git-fixture.mjs';
 
 const dirs = [];
 after(() => {
@@ -50,12 +51,12 @@ function stubTree(overrides = {}) {
   const pass = 'node -e "process.exit(0)"';
   put('package.json', JSON.stringify({ name: 'stub', private: true, scripts: { test: pass, lint: pass, typecheck: pass, ...overrides.scripts } }));
   put('.gitignore', '.tmp/\n.tmp-ran.txt\nnode_modules/\n');
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, env: gitFixtureEnv() });
   return dir;
 }
 
-function runGate(dir) {
-  const r = spawnSync(process.execPath, ['scripts/gate.mjs'], { cwd: dir, encoding: 'utf8' });
+function runGate(dir, env = gitFixtureEnv()) {
+  const r = spawnSync(process.execPath, ['scripts/gate.mjs'], { cwd: dir, encoding: 'utf8', env });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -127,7 +128,7 @@ test('a step that cannot start exits 2 and records no pass', { skip: process.pla
   const dir = stubTree();
   const empty = mkdtempSync(join(tmpdir(), 'domains-gate-path-'));
   dirs.push(empty);
-  const r = spawnSync(process.execPath, ['scripts/gate.mjs'], { cwd: dir, encoding: 'utf8', env: { ...process.env, PATH: empty } });
+  const r = runGate(dir, { ...gitFixtureEnv(), PATH: empty });
   assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
   assert.match(r.stderr, /COULD NOT START npm test: /);
   assert.deepEqual(passesOf(dir), []);
