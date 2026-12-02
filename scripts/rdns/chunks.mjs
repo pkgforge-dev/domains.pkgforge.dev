@@ -98,7 +98,22 @@ function targetOf(input, plan) {
   if (repository !== REPOSITORY || (monthTag !== base && monthTag !== `${base}.${plan.archive.sha256.slice(0, 12)}`)) {
     throw new ChunkError('approved OCI target differs from the canonical archive repository or release tag');
   }
-  return { repository, monthTag };
+  return Object.freeze({ repository, monthTag });
+}
+
+export function approvedMonthlyPlan(input, { approvedSha256, approvedTarget }) {
+  const { plan, sha256 } = monthlyPlanIdentity(input);
+  if (approvedSha256 !== sha256) throw new ChunkError('monthly plan differs from its approved SHA-256');
+  return Object.freeze({ plan, sha256, target: targetOf(approvedTarget, plan) });
+}
+
+export function monthlyLayer(part, index) {
+  return Object.freeze({
+    mediaType: OCTETS,
+    digest: `sha256:${part.sha256}`,
+    size: part.size,
+    annotations: Object.freeze({ [TITLE]: `chunk.${String(index).padStart(3, '0')}` }),
+  });
 }
 
 function expectation(part, index, planSha256, { repository, monthTag }) {
@@ -107,12 +122,7 @@ function expectation(part, index, planSha256, { repository, monthTag }) {
     index,
     offset: part.offset,
     target: Object.freeze({ repository, tag: `${monthTag}.c${String(index).padStart(2, '0')}` }),
-    layer: Object.freeze({
-      mediaType: OCTETS,
-      digest: `sha256:${part.sha256}`,
-      size: part.size,
-      annotations: Object.freeze({ [TITLE]: `chunk.${String(index).padStart(3, '0')}` }),
-    }),
+    layer: monthlyLayer(part, index),
   });
 }
 
@@ -302,9 +312,7 @@ async function stageMissing({ directory, source, pin, expected, observe, put, si
  * verified iterator before committing bytes and enforce write-once behavior.
  */
 export async function consumeMonthlyChunks(input, { approvedSha256, approvedTarget, directory, observe, put, source = monthlySource(), signal: cancellation }) {
-  const { plan, sha256: planSha256 } = monthlyPlanIdentity(input);
-  if (approvedSha256 !== planSha256) throw new ChunkError('monthly plan differs from its approved SHA-256');
-  const target = targetOf(approvedTarget, plan);
+  const { plan, sha256: planSha256, target } = approvedMonthlyPlan(input, { approvedSha256, approvedTarget });
   if (typeof observe !== 'function' || typeof put !== 'function') throw new ChunkError('chunk observation and put callbacks are required');
   const limit = AbortSignal.timeout(PASS_DEADLINE_MS);
   const signal = cancellation === undefined ? limit : AbortSignal.any([limit, cancellation]);

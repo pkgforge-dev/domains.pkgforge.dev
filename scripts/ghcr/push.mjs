@@ -212,7 +212,8 @@ export function planFiles(files) {
 // process's), `input` on stdin, the output collected, and the process ended by
 // its PID past `timeoutMs` (SIGTERM, then SIGKILL 10 s later). A run that timed
 // out answers code 124, as coreutils `timeout` does.
-export function spawnProcess(bin, args, { input = '', cwd, env, timeoutMs = 600_000 } = {}) {
+export function spawnProcess(bin, args, { input = '', cwd, env, signal, timeoutMs = 600_000 } = {}) {
+  signal?.throwIfAborted();
   return new Promise((resolveRun) => {
     let child;
     try {
@@ -225,22 +226,30 @@ export function spawnProcess(bin, args, { input = '', cwd, env, timeoutMs = 600_
     let stderr = '';
     let timedOut = false;
     let kill = null;
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const stop = () => {
+      if (kill !== null) return;
       child.kill('SIGTERM');
       kill = setTimeout(() => child.kill('SIGKILL'), 10_000);
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
     }, timeoutMs);
+    signal?.addEventListener('abort', stop, { once: true });
+    const clear = () => {
+      clearTimeout(timer);
+      clearTimeout(kill);
+      signal?.removeEventListener('abort', stop);
+    };
     child.stdout.on('data', (d) => (stdout += d));
     child.stderr.on('data', (d) => (stderr += d));
     child.stdin.on('error', () => undefined); // a child that exits before reading stdin; its exit code says why
     child.on('error', (e) => {
-      clearTimeout(timer);
-      clearTimeout(kill);
+      clear();
       resolveRun({ code: 127, stdout, stderr: `${stderr}cannot start ${bin}: ${e.message}`, timedOut });
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
-      clearTimeout(kill);
+      clear();
       resolveRun({ code: timedOut ? 124 : (code ?? 128), stdout, stderr, timedOut });
     });
     child.stdin.end(input);
@@ -269,7 +278,7 @@ export function excerpt(text) {
 }
 
 // One oras call, a 429 paused for and asked again (no attempt spent).
-async function orasCall(label, args, opts, cap, deps) {
+export async function orasCall(label, args, opts, cap, deps) {
   const { result } = await underRateLimit(
     label,
     cap,
@@ -283,6 +292,29 @@ async function orasCall(label, args, opts, cap, deps) {
 }
 
 const sha256Of = (bytes) => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+
+export async function retryOras(label, attempt, r, deps) {
+  if (attempt >= ATTEMPTS) throw new PushFault(`${label} failed ${ATTEMPTS} times; the last: exit ${r.code}${r.timedOut ? ' (timed out)' : ''}: ${excerpt(r.stderr)}`);
+  deps.log(`${label}: attempt ${attempt} of ${ATTEMPTS} failed (exit ${r.code}${r.timedOut ? ', timed out' : ''}): ${excerpt(r.stderr)}; again in ${RETRY_PAUSE_S} s`);
+  await deps.sleep(RETRY_PAUSE_S * 1000);
+}
+
+export async function loginOras(config, deps, signal) {
+  mkdirSync(dirname(config), { recursive: true });
+  for (let attempt = 1; ; attempt++) {
+    signal?.throwIfAborted();
+    const r = await orasCall(
+      'oras login',
+      ['login', '--registry-config', config, '--username', deps.env.GITHUB_ACTOR, '--password-stdin', REGISTRY_HOST],
+      { input: deps.env.REGISTRY_TOKEN, ...(signal ? { signal } : {}), timeoutMs: LOGIN_TIMEOUT_S * 1000 },
+      RATE_CAPS_S.manifest,
+      deps,
+    );
+    signal?.throwIfAborted();
+    if (r.code === 0) return;
+    await retryOras('oras login', attempt, r, deps);
+  }
+}
 
 // The manifest the layout at `dir` holds under `tag`: its digest, bytes and
 // JSON, the digest checked against the bytes.
@@ -367,25 +399,9 @@ export function decide(local, remote) {
 async function pushIn(work, plan, files, deps) {
   const config = join(work, 'login', 'config.json');
   const layout = join(work, 'layout');
-  mkdirSync(dirname(config), { recursive: true });
-  const retry = async (label, attempt, r) => {
-    if (attempt >= ATTEMPTS) throw new PushFault(`${label} failed ${ATTEMPTS} times; the last: exit ${r.code}${r.timedOut ? ' (timed out)' : ''}: ${excerpt(r.stderr)}`);
-    deps.log(`${label}: attempt ${attempt} of ${ATTEMPTS} failed (exit ${r.code}${r.timedOut ? ', timed out' : ''}): ${excerpt(r.stderr)}; again in ${RETRY_PAUSE_S} s`);
-    await deps.sleep(RETRY_PAUSE_S * 1000);
-  };
 
   // 1. The login, into the temporary registry config.
-  for (let attempt = 1; ; attempt++) {
-    const r = await orasCall(
-      'oras login',
-      ['login', '--registry-config', config, '--username', deps.env.GITHUB_ACTOR, '--password-stdin', REGISTRY_HOST],
-      { input: deps.env.REGISTRY_TOKEN, timeoutMs: LOGIN_TIMEOUT_S * 1000 },
-      RATE_CAPS_S.manifest,
-      deps,
-    );
-    if (r.code === 0) break;
-    await retry('oras login', attempt, r);
-  }
+  await loginOras(config, deps);
 
   // 2. The manifest, built locally.
   const pushArgs = ['push', '--oci-layout', '--format', 'json', '--artifact-type', plan.artifactType, '--annotation', `${SOURCE}=${SOURCE_URL}`, '--annotation', `${CREATED}=${plan.created}`];
@@ -424,7 +440,7 @@ async function pushIn(work, plan, files, deps) {
         }
       }
       if (NOT_FOUND.test(r.stderr)) return null;
-      await retry(`read ${plan.ref}`, attempt, r);
+      await retryOras(`read ${plan.ref}`, attempt, r, deps);
     }
   };
   const replaced = (remote) => ({ code: EXIT.replaced, line: `replaced ${plan.ref} holds ${remote.digest}, not ${local.digest}; nothing was written` });
@@ -453,7 +469,7 @@ async function pushIn(work, plan, files, deps) {
       break;
     }
     if (now.outcome === 'replaced') return replaced(remote);
-    await retry(`oras copy to ${plan.ref}`, attempt, r);
+    await retryOras(`oras copy to ${plan.ref}`, attempt, r, deps);
   }
 
   // 5. The anonymous read-back.
