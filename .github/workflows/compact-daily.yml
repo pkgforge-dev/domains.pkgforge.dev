@@ -136,6 +136,8 @@
 #   gh workflow run compact-daily.yml --repo pkgforge-dev/domains.pkgforge.dev -f from=2026-09-01 -f to=2026-11-01
 #   node scripts/root/show.mjs --ref latest
 name: Compact the days
+# The chain reads this title because a dispatch with day skips the lookback.
+run-name: ${{ github.event_name == 'workflow_dispatch' && inputs.day != '' && 'Compact the days (isolated day)' || 'Compact the days' }}
 
 on:
   schedule:

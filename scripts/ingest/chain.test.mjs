@@ -384,9 +384,9 @@ test('chain: a listing that fails is no listing, whatever it printed, and a slee
 const REPO = 'pkgforge-dev/domains.pkgforge.dev';
 const at = (s) => Date.parse(s);
 // The literal limit, not DUE_LIST_LIMIT, so a changed constant fails here.
-const listCall = (file) => `gh run list --repo ${REPO} --workflow ${file} --branch main --limit 20 --json databaseId,createdAt,status,event`;
+const listCall = (file) => `gh run list --repo ${REPO} --workflow ${file} --branch main --limit 20 --json databaseId,createdAt,status,event${file === 'compact-daily.yml' ? ',displayTitle' : ''}`;
 const runCall = (file) => `gh workflow run ${file} --ref main --repo ${REPO}`;
-const run = (databaseId, createdAt, event = 'schedule', status = 'completed') => ({ databaseId, createdAt, event, status });
+const run = (databaseId, createdAt, event = 'schedule', status = 'completed', displayTitle = 'Compact the days') => ({ databaseId, createdAt, event, status, displayTitle });
 
 // `chain.mjs due` at `now` with a fake gh: `lists` answers the listing of
 // each workflow file (a list of runs, a string, `fail`, `throw`, or a whole
@@ -610,7 +610,7 @@ test('chain: due dispatches a row whose instant and grace have passed with no ru
   );
 });
 
-test('chain: due finds a row met by any run created at or after its instant, whatever its event and status, and dispatches nothing', async () => {
+test('chain: due finds a row met by a workflow run created at or after its instant, including queued and completed runs', async () => {
   for (const runs of [
     [run(41300000001, '2026-11-01T01:35:00Z')],
     [run(41300000002, '2026-11-01T01:55:10Z', 'workflow_dispatch', 'in_progress'), run(41180651910, '2026-10-31T07:27:09Z')],
@@ -627,6 +627,48 @@ test('chain: due finds a row met by any run created at or after its instant, wha
   assert.equal(two.out[0], 'due compact-daily.yml: met by run 41300000005 (workflow_dispatch, 2026-11-01T01:55:12Z)');
   // The second row of the file is met alone, by the first run at or after its own instant.
   assert.equal(two.out[1], 'due compact-daily.yml: met by run 41300000006 (schedule, 2026-11-01T07:27:09Z)');
+});
+
+test('chain: a daily dispatch with day set uses the isolated title and the daily default keeps the ordinary title', () => {
+  const workflow = parse(readFileSync(join(ROOT, '.github', 'workflows', 'compact-daily.yml'), 'utf8'));
+  assert.equal(workflow.on.workflow_dispatch.inputs.day.default, '');
+  assert.equal(workflow['run-name'], "${{ github.event_name == 'workflow_dispatch' && inputs.day != '' && 'Compact the days (isolated day)' || 'Compact the days' }}");
+});
+
+test('chain: an isolated October 25 daily does not spend the December 2 morning backstop', async () => {
+  const file = 'compact-daily.yml';
+  // The 02:00 dispatch and 03:23 scheduled run are from gh run list on December 2.
+  const morning = [run(46802242914, '2026-12-02T03:23:43Z', 'schedule', 'pending'), run(46791696353, '2026-12-02T02:00:21Z', 'workflow_dispatch', 'queued')];
+  // A proposed October 25 dispatch, with the title its day input will select.
+  const isolated = run(46900000001, '2026-12-02T06:56:00Z', 'workflow_dispatch', 'queued', 'Compact the days (isolated day)');
+  const early = await dueAt('2026-12-02T06:54:59Z', { lists: { [file]: morning } });
+  assert.match(early.out[1], /^due compact-daily\.yml: next 2026-12-02T06:55:00Z/);
+  assert.deepEqual(dailyLog(early.log), [listCall(file)]);
+
+  const due = await dueAt('2026-12-02T07:00:00Z', { lists: { [file]: [isolated, ...morning] } });
+  assert.deepEqual(due.out.slice(0, 2), ['due compact-daily.yml: met by run 46791696353 (workflow_dispatch, 2026-12-02T02:00:21Z)', 'due compact-daily.yml: dispatched for 2026-12-02T06:35:00Z']);
+  assert.deepEqual(dailyLog(due.log), [listCall(file), listCall(file), runCall(file)]);
+
+  // Native, default and range runs plan the lookback and all use the ordinary title.
+  for (const [mode, event, status] of [
+    ['native', 'schedule', 'pending'],
+    ['default', 'workflow_dispatch', 'queued'],
+    ['range', 'workflow_dispatch', 'completed'],
+  ]) {
+    const ordinary = run(46900000002, '2026-12-02T07:00:21Z', event, status);
+    const later = await dueAt('2026-12-02T07:30:00Z', { lists: { [file]: [ordinary, isolated, ...morning] } });
+    assert.equal(later.out[1], `due compact-daily.yml: met by run 46900000002 (${event}, 2026-12-02T07:00:21Z)`, mode);
+    assert.deepEqual(dailyLog(later.log), [listCall(file), listCall(file)], mode);
+  }
+});
+
+test('chain: the isolated daily title only excludes a daily workflow dispatch', async () => {
+  const title = 'Compact the days (isolated day)';
+  const daily = run(46900000003, '2026-12-02T06:55:00Z', 'schedule', 'pending', title);
+  const weekly = run(46900000004, '2026-12-02T06:55:00Z', 'workflow_dispatch', 'pending', title);
+  const r = await dueAt('2026-12-02T07:00:00Z', { lists: { 'compact-daily.yml': [daily], 'compact-weekly.yml': [weekly] } });
+  assert.equal(r.out[1], 'due compact-daily.yml: met by run 46900000003 (schedule, 2026-12-02T06:55:00Z)');
+  assert.equal(r.out[2], 'due compact-weekly.yml: met by run 46900000004 (workflow_dispatch, 2026-12-02T06:55:00Z)');
 });
 
 test('chain: two rows of one file are met independently: the run of 02:00 meets the 01:35 row, not the 06:35 one', async () => {
@@ -713,6 +755,8 @@ test('chain: due warns and dispatches nothing for a listing that fails or does n
     JSON.stringify([run(1, '2026-13-01T02:00:00Z')]),
     JSON.stringify([{ ...run(1, '2026-11-01T02:00:00Z'), status: null }]),
     JSON.stringify([{ ...run(1, '2026-11-01T02:00:00Z'), event: 7 }]),
+    JSON.stringify([{ ...run(1, '2026-11-01T02:00:00Z'), displayTitle: undefined }]),
+    JSON.stringify([{ ...run(1, '2026-11-01T02:00:00Z'), displayTitle: 7 }]),
     // One run that does not validate spoils the listing, a valid one beside it too.
     JSON.stringify([run(2, '2026-11-01T01:40:00Z'), { databaseId: 1 }]),
   ]) {

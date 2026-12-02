@@ -36,11 +36,11 @@
 //   2. before the instant plus DUE_GRACE_S, the row waits, so a cron that
 //      fires on time runs first;
 //   3. `gh run list --workflow FILE --branch main`: a run of any event and
-//      any status created at or after the instant meets the row, so a failed
-//      run, or a dispatch by hand of one day or span, is not dispatched again:
-//      the cron's late run and the next instant retry. A listing that fails or
-//      does not parse dispatches nothing: a listing that fails on every run
-//      of the chain must not dispatch on every run;
+//      any status created at or after the instant meets the row. The daily's
+//      isolated day dispatches skip the lookback, so they meet neither daily
+//      row. The cron's late run and the next instant retry. A listing that
+//      fails or does not parse dispatches nothing: a listing that fails on
+//      every run of the chain must not dispatch on every run;
 //   4. else `gh workflow run FILE --ref main`, one try: the next run of the
 //      chain tries again. A dispatch and the cron's late run of the same
 //      instant write each pack and each tag once: a compaction plans its last
@@ -97,6 +97,9 @@ export const DISPATCH_PAUSE_S = 15;
 // The runs of the workflow one listing reads: a queue longer than this holds
 // the dispatch anyway.
 export const LIST_LIMIT = 50;
+const DAILY_WORKFLOW = 'compact-daily.yml';
+// The run-name in compact-daily.yml for a dispatch that skips the lookback.
+const ISOLATED_DAY_TITLE = 'Compact the days (isolated day)';
 // The scheduled workflows that due dispatches, one row for each cron of a
 // file: the crons of each file are the crons of its rows, in order
 // (chain.test.mjs holds the rows to the files, and every cron of the
@@ -108,8 +111,8 @@ export const LIST_LIMIT = 50;
 // fixed minute, an hour that is `*` or one number, and a day of the month, a
 // month and a day of the week that are each `*` or one number.
 export const DUE = Object.freeze([
-  Object.freeze({ file: 'compact-daily.yml', cron: '35 1 * * *' }),
-  Object.freeze({ file: 'compact-daily.yml', cron: '35 6 * * *' }),
+  Object.freeze({ file: DAILY_WORKFLOW, cron: '35 1 * * *' }),
+  Object.freeze({ file: DAILY_WORKFLOW, cron: '35 6 * * *' }),
   Object.freeze({ file: 'compact-weekly.yml', cron: '50 3 * * 1' }),
   Object.freeze({ file: 'compact-monthly.yml', cron: '50 4 1 * *' }),
   Object.freeze({ file: 'compact-yearly.yml', cron: '50 5 1 1 *' }),
@@ -321,8 +324,8 @@ async function start(args, d) {
 }
 
 // The runs of a listing of due (gh's JSON), or null when it is not a list of
-// { databaseId, createdAt, status, event }.
-function runsOf(stdout) {
+// { databaseId, createdAt, status, event } with displayTitle for the daily.
+function runsOf(stdout, daily) {
   let runs;
   try {
     runs = JSON.parse(stdout);
@@ -337,7 +340,8 @@ function runsOf(stdout) {
     CREATED.test(r.createdAt) &&
     Number.isFinite(Date.parse(r.createdAt)) &&
     typeof r.status === 'string' &&
-    typeof r.event === 'string';
+    typeof r.event === 'string' &&
+    (!daily || typeof r.displayTitle === 'string');
   return Array.isArray(runs) && runs.every(valid) ? runs : null;
 }
 
@@ -348,11 +352,14 @@ function dueRow(row, nowMs, repo, d) {
   if (instant < Date.parse(DUE_SINCE)) return `due ${row.file}: not before ${DUE_SINCE} (its last instant is ${iso(instant)})`;
   const at = instant + DUE_GRACE_S * 1000;
   if (nowMs < at) return `due ${row.file}: next ${iso(at)} (the instant ${iso(instant)} and ${DUE_GRACE_S} s of grace)`;
-  const listed = d.gh(['run', 'list', '--repo', repo, '--workflow', row.file, '--branch', 'main', '--limit', String(DUE_LIST_LIMIT), '--json', 'databaseId,createdAt,status,event']);
-  const runs = listed.code === 0 ? runsOf(listed.stdout) : null;
+  const daily = row.file === DAILY_WORKFLOW;
+  const fields = daily ? 'databaseId,createdAt,status,event,displayTitle' : 'databaseId,createdAt,status,event';
+  const listed = d.gh(['run', 'list', '--repo', repo, '--workflow', row.file, '--branch', 'main', '--limit', String(DUE_LIST_LIMIT), '--json', fields]);
+  const runs = listed.code === 0 ? runsOf(listed.stdout, daily) : null;
   if (runs === null) return `due ${row.file}: warn the runs did not list (${listFault(listed)}); nothing is dispatched, and the next run of the chain lists them again`;
-  // The first run at or after the instant: the one that met it.
-  const met = runs.filter((r) => Date.parse(r.createdAt) >= instant).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))[0];
+  const met = runs
+    .filter((r) => Date.parse(r.createdAt) >= instant && !(daily && r.event === 'workflow_dispatch' && r.displayTitle === ISOLATED_DAY_TITLE))
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))[0];
   if (met !== undefined) return `due ${row.file}: met by run ${met.databaseId} (${met.event}, ${met.createdAt})`;
   const r = d.gh(['workflow', 'run', row.file, '--ref', 'main', '--repo', repo]);
   if (r.code === 0) return `due ${row.file}: dispatched for ${iso(instant)}`;
