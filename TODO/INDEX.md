@@ -79,8 +79,9 @@ record guard refuses an order that lists an entry before an open dependency.
    7 d. The R2 cache (DOM-031) is an optimisation and does not block the
    checkpoint. The watchdogs (DOM-034) and the coverage table (DOM-035) keep it
    honest. The two THC backfill windows and the guarded November 28 ledger
-   repair are verified (DOM-029 and DOM-023). Historical compaction and wider
-   exact feed replay remain due. The conditional
+   repair are verified (DOM-029 and DOM-023). The October 25 and 26 isolated
+   day replacements are verified. Higher-tier compaction and wider exact and
+   hourly feed reconciliation remain due. The conditional
    Worker hot tier (DOM-025) is closed on ruling 8 with
    no code: DOM-003's verdict is an Actions clock.
 5. **Names second (DOM-036 to DOM-041).** Names need the same machinery at ten
