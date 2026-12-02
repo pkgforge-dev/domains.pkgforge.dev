@@ -17,6 +17,7 @@
 // Usage: import { ... } from './kafka-protocol.mjs'
 // It is a module; it has no command line and no exit code.
 import { gunzipSync, zstdDecompressSync } from 'node:zlib';
+import { isNonnegativeSafeInteger, lastBatchOffset, validBatchRecordOffset } from '../../packages/adapter/src/kafka-offsets.ts';
 import { SnappyError, snappyKafka } from './snappy.mjs';
 
 export const API = { FETCH: 1, LIST_OFFSETS: 2, METADATA: 3, API_VERSIONS: 18 };
@@ -395,15 +396,26 @@ export function decodeBatch(bytes) {
     maxTimestamp: Number(bytes.readBigInt64BE(B.maxTimestamp)),
     logAppendTime: (attributes & 8) !== 0,
   };
+  const lastOffsetDelta = bytes.readInt32BE(B.lastOffsetDelta);
+  const lastOffset = lastBatchOffset(base.baseOffset, lastOffsetDelta);
+  if (lastOffset === null) throw new KafkaDecodeError('records', `invalid batch base offset ${base.baseOffset} or last offset delta ${lastOffsetDelta}`);
   const recordCount = bytes.readInt32BE(B.recordCount);
+  if (!isNonnegativeSafeInteger(recordCount)) throw new KafkaDecodeError('records', `invalid batch record count ${recordCount} at offset ${base.baseOffset}`);
   const decoded = decompress(codec, bytes.subarray(B.records));
   const r = new Reader(decoded, `batch at offset ${base.baseOffset}`, KafkaDecodeError);
   const records = [];
-  for (let i = 0; i < recordCount; i++) records.push(readRecord(r, base));
+  let previous = base.baseOffset - 1;
+  for (let i = 0; i < recordCount; i++) {
+    const record = readRecord(r, base);
+    if (!validBatchRecordOffset(record.offset, previous, lastOffset))
+      throw new KafkaDecodeError('records', `record offset ${record.offset} is outside (${previous}, ${lastOffset}] in batch at offset ${base.baseOffset}`);
+    records.push(record);
+    previous = record.offset;
+  }
   if (r.remaining() !== 0) throw new KafkaDecodeError('records', `batch at offset ${base.baseOffset}: ${r.remaining()} byte(s) after the ${recordCount} declared record(s)`);
   return {
     baseOffset: base.baseOffset,
-    lastOffset: base.baseOffset + bytes.readInt32BE(B.lastOffsetDelta),
+    lastOffset,
     codec: codecName(codec),
     isControl: (attributes & 0x20) !== 0,
     recordCount,

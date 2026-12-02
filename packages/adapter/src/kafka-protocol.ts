@@ -27,6 +27,7 @@
 //
 // Usage: import { ... } from "./kafka-protocol.ts"   (or "@domains/adapter/kafka-protocol")
 // It is a module; it has no command line and no exit code.
+import { isNonnegativeSafeInteger, lastBatchOffset, validBatchRecordOffset } from "./kafka-offsets.ts";
 import { SnappyError, SnappySizeError, snappyKafka } from "./snappy.ts";
 
 export const API = Object.freeze({ FETCH: 1, LIST_OFFSETS: 2, METADATA: 3, API_VERSIONS: 18 });
@@ -527,16 +528,27 @@ export function decodeBatch(bytes: Uint8Array, maxDecodedBytes = Infinity): Deco
     maxTimestamp: Number(view.getBigInt64(B.maxTimestamp)),
     logAppendTime: (attributes & 8) !== 0,
   };
+  const lastOffsetDelta = view.getInt32(B.lastOffsetDelta);
+  const lastOffset = lastBatchOffset(base.baseOffset, lastOffsetDelta);
+  if (lastOffset === null) throw new KafkaDecodeError("records", `invalid batch base offset ${base.baseOffset} or last offset delta ${lastOffsetDelta}`);
   const recordCount = view.getInt32(B.recordCount);
+  if (!isNonnegativeSafeInteger(recordCount)) throw new KafkaDecodeError("records", `invalid batch record count ${recordCount} at offset ${base.baseOffset}`);
   if (maxDecodedBytes < BATCH_HEADER) throw new KafkaDecodeError("limit", `the header exceeds the remaining ${maxDecodedBytes}-byte decode budget`);
   const decoded = decompress(codec, bytes.subarray(B.records), maxDecodedBytes - BATCH_HEADER);
   const r = new Reader(decoded, `batch at offset ${base.baseOffset}`, true);
   const records: KafkaRecord[] = [];
-  for (let i = 0; i < recordCount; i++) records.push(readRecord(r, base));
+  let previous = base.baseOffset - 1;
+  for (let i = 0; i < recordCount; i++) {
+    const record = readRecord(r, base);
+    if (!validBatchRecordOffset(record.offset, previous, lastOffset))
+      throw new KafkaDecodeError("records", `record offset ${record.offset} is outside (${previous}, ${lastOffset}] in batch at offset ${base.baseOffset}`);
+    records.push(record);
+    previous = record.offset;
+  }
   if (r.remaining() !== 0) throw new KafkaDecodeError("records", `batch at offset ${base.baseOffset}: ${r.remaining()} byte(s) after the ${recordCount} declared record(s)`);
   return {
     baseOffset: base.baseOffset,
-    lastOffset: base.baseOffset + view.getInt32(B.lastOffsetDelta),
+    lastOffset,
     codec: codecName(codec),
     isControl: (attributes & 0x20) !== 0,
     timestampType: base.logAppendTime ? "log_append_time" : "create_time",

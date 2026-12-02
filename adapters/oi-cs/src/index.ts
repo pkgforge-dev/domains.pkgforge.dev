@@ -14,6 +14,11 @@ const MAX_KEYS = 150_000;
 const MAX_VALUE_BYTES = 128 * 1024;
 const MAX_WIRE_BYTES = 24 * 1024 * 1024;
 const MAX_FETCHES = 64;
+// Use the hosted probe's batch and scan ceilings. One Fetch can spend at
+// most two batch allowances, including records clipped by either offset cut.
+const MAX_DECODED_BATCH_BYTES = 8 * 1024 * 1024;
+const MAX_DECODED_FETCH_BYTES = 2 * MAX_DECODED_BATCH_BYTES;
+const MAX_DECODED_SCAN_BYTES = 96 * 1024 * 1024;
 const FETCH_OPTIONS = { maxWaitMs: 300, maxBytes: 1024 * 1024 };
 const ASK = { topic: TOPIC, partition: PARTITION };
 const PART = partitionKey(TOPIC, PARTITION);
@@ -37,6 +42,29 @@ class ReadFault extends Error {
   constructor(code: string, detail: string) {
     super(detail);
     this.code = code;
+  }
+}
+
+// An offset cut within a verified scan can separate the two event-time
+// sides iff every earlier event lies before every event at or after the cut.
+// Unparsed and control records still occupy offsets between those bounds.
+class ScannedCut {
+  private readonly second: number;
+  private lastBefore: number | null = null;
+  private firstAtOrAfter: number | null = null;
+
+  constructor(second: number) {
+    this.second = second;
+  }
+
+  observe(offset: number, seen: number): void {
+    if (seen < this.second) this.lastBefore = offset;
+    else this.firstAtOrAfter ??= offset;
+  }
+
+  report(side: "start" | "end", scanStart: number, scanStop: number, stats: Record<string, number>): void {
+    stats[`ownership_${side}_cut_min_offset`] = this.lastBefore === null ? scanStart : this.lastBefore + 1;
+    stats[`ownership_${side}_cut_max_offset`] = this.firstAtOrAfter ?? scanStop;
   }
 }
 
@@ -94,7 +122,10 @@ async function readRange(connection: KafkaConnection, range: Omit<ReadRange, "ba
   const { start, end } = range;
   const from = Date.parse(start.through) / 1000;
   const to = Date.parse(end.through) / 1000;
+  const startCut = new ScannedCut(from);
+  const endCut = new ScannedCut(to);
   const batches: SplitBatch[] = [];
+  let boundaryFault: ReadFault | null = null;
   let offset = start.offset;
   let previousSeen: number | null = null;
   for (let fetches = 0; offset < end.offset; fetches += 1) {
@@ -107,6 +138,7 @@ async function readRange(connection: KafkaConnection, range: Omit<ReadRange, "ba
     if (part.highWatermark < end.offset) throw new ReadFault("offsets", `Fetch watermark ${part.highWatermark} is below boundary ${end.offset}`);
 
     const previousOffset = offset;
+    let fetchDecodedBytes = 0;
     for (const batch of part.batches) {
       if (offset === end.offset) break;
       if (!validOffset(batch.baseOffset) || !validOffset(batch.lastOffset) || batch.lastOffset < batch.baseOffset) {
@@ -115,7 +147,17 @@ async function readRange(connection: KafkaConnection, range: Omit<ReadRange, "ba
       if (batch.lastOffset < offset) continue;
       if (batch.baseOffset > offset) throw new ReadFault("offset-gap", `expected offset ${offset}; next batch starts at ${batch.baseOffset}`);
       if (batch.recordCount !== null && batch.recordCount > MAX_MESSAGES) throw new ReadFault("limit", `batch at offset ${batch.baseOffset} declares ${batch.recordCount} records`);
-      const decoded = decodeBatch(batch.bytes);
+      const scanDecodedBytes = stats.decoded_bytes ?? 0;
+      const decodeBudget = Math.min(MAX_DECODED_BATCH_BYTES, MAX_DECODED_FETCH_BYTES - fetchDecodedBytes, MAX_DECODED_SCAN_BYTES - scanDecodedBytes);
+      let decoded: ReturnType<typeof decodeBatch>;
+      try {
+        decoded = decodeBatch(batch.bytes, decodeBudget);
+      } catch (error) {
+        if (error instanceof KafkaDecodeError && error.kind === "limit") throw new ReadFault("decode-limit", `batch at offset ${batch.baseOffset}: ${error.message}`);
+        throw error;
+      }
+      fetchDecodedBytes += decoded.decodedBytes;
+      stats.decoded_bytes = scanDecodedBytes + decoded.decodedBytes;
       let consumed = false;
       for (const record of decoded.records) {
         if (offset === end.offset) break;
@@ -132,14 +174,23 @@ async function readRange(connection: KafkaConnection, range: Omit<ReadRange, "ba
         const event = observations.parse(record.value);
         if (event === null) continue;
 
+        startCut.observe(record.offset, event.seen);
+        endCut.observe(record.offset, event.seen);
+        if (event.seen < from) stats.ownership_seen_before_start = (stats.ownership_seen_before_start ?? 0) + 1;
+        if (event.seen >= to) stats.ownership_seen_at_or_after_end = (stats.ownership_seen_at_or_after_end ?? 0) + 1;
         if (event.seen < from || event.seen >= to) {
-          throw new ReadFault("seen-outside-window", `offset ${record.offset}: seen ${event.seen}s, Kafka ${record.timestamp}ms, expected [${start.through}, ${end.through})`);
+          boundaryFault ??= new ReadFault("seen-outside-window", `offset ${record.offset}: seen ${event.seen}s, Kafka ${record.timestamp}ms, expected [${start.through}, ${end.through})`);
         }
-        const delta = record.timestamp - event.seen * 1000;
-        stats.kafka_minus_seen_min_ms = Math.min(stats.kafka_minus_seen_min_ms ?? delta, delta);
-        stats.kafka_minus_seen_max_ms = Math.max(stats.kafka_minus_seen_max_ms ?? delta, delta);
+        const seenMs = event.seen * 1000;
+        const delta = record.timestamp - seenMs;
+        if (Number.isSafeInteger(seenMs) && Number.isSafeInteger(delta)) {
+          stats.kafka_minus_seen_min_ms = Math.min(stats.kafka_minus_seen_min_ms ?? delta, delta);
+          stats.kafka_minus_seen_max_ms = Math.max(stats.kafka_minus_seen_max_ms ?? delta, delta);
+        }
         if (previousSeen !== null && event.seen < previousSeen) stats.seen_backsteps = (stats.seen_backsteps ?? 0) + 1;
         previousSeen = event.seen;
+        // A held range still yields bounded offset evidence for repair.
+        if (boundaryFault !== null) continue;
         observations.add(event);
         if (observations.keys > MAX_KEYS) throw new ReadFault("limit", `exceeded the ${MAX_KEYS}-key window limit`);
       }
@@ -148,6 +199,16 @@ async function readRange(connection: KafkaConnection, range: Omit<ReadRange, "ba
       stats.raw_bytes = (stats.raw_bytes ?? 0) + batch.size;
     }
     if (offset === previousOffset) throw new ReadFault("fetch-stalled", `no whole record at offset ${offset} (${part.partial} trailing bytes)`);
+  }
+  if (boundaryFault !== null) {
+    // These bounds describe only the selected offsets. They supply neither
+    // a publisher watermark nor evidence about unselected Kafka envelopes.
+    stats.ownership_scan_stop_offset = offset;
+    stats.ownership_first_envelope_offset = batches[0]!.baseOffset;
+    stats.ownership_last_envelope_offset = batches.at(-1)!.lastOffset;
+    if (stats.ownership_seen_before_start !== undefined) startCut.report("start", start.offset, offset, stats);
+    if (stats.ownership_seen_at_or_after_end !== undefined) endCut.report("end", start.offset, offset, stats);
+    throw boundaryFault;
   }
   return { ...range, batches };
 }

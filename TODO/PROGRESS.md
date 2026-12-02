@@ -42,6 +42,7 @@ the only one.
 - Rechecked the zone's version 24 rate-limit ruleset and confirmed the operator's host exclusion. DOM-062's public warm proof returned 6,000 healthy HTTP 200s at 100 requests per second, zero 429s or missed slots, and p95 latency of 15 ms. The read-only preflight verified Worker root 1281 against anonymous GHCR.
 - Built the dormant `oi-cs` adapter and verified its original 214-message Snappy replay in Node and workerd. The ordinary runner verified both indexed segments and prepared their shared raw lane object. Its `--no-push` summary reports raw preparation separately from segment verification. Independent regressions verify the bootstrap offset and broker-proven quiet windows. Live drain, recovery and coverage proof remain due (DOM-036).
 - Verified the hosted read-only certstream sample across ten UTC cuts. It selected 50,000 offsets and exposed a burst of 116 payload timestamps immediately before their Kafka-selected window. Boundary handling and hosted drain remain due before lane activation (DOM-036). [Measurement](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46876178308)
+- Replayed the 116-offset certstream boundary in the ordinary runner. Two fixture runs kept the same cursor and wrote no raw object, pack or proposal. The dormant adapter now reports cut bounds for the offsets it verified, with decode budgets and checks on each batch's offsets. Live event-time ownership remains due (DOM-036).
 - Published the November 26 WhoisDS path capture and its payload anchor on `fa95240`. A same-digest hosted resume skipped the source stage and returned the same receipt. Independent anonymous reads verified both manifests, the 588,935 B ZIP and the decoded payload identity (DOM-028). [Capture](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233331044/attempts/1) and [resume](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233486211/attempts/1).
 - Built the dormant names-tile diagnostic and replayed three original gzip captures under Chrome v3 list 98.9 in Node and workerd. The source registry records all three operators. Tile coverage and root admission await the cursor, publication and hosted proofs in DOM-037.
 - Prepared and checked a correction to the shared CLI parser. DOM-013 records the local tests. Release verification remains due.
@@ -58,7 +59,7 @@ the only one.
 | DOM-023 | the remaining live compaction Prove after the verified October 26 original and revised feed artifacts, and hosted chain matching of isolated dispatches |
 | DOM-027 | exact feed reconciliation for the admitted ISC inputs |
 | DOM-028 | indexed WhoisDS day attribution and the Cenk and Hagezi rolling-source evidence |
-| DOM-036 | cross-window payload ownership and retry proof, hosted drain and recovery, and root and public provenance proof before lane activation |
+| DOM-036 | source-backed event-time ownership or verified late repair, hosted drain and recovery, and root and public provenance proof before lane activation |
 | DOM-037 | closed source windows and cursor ownership, digest-pinned OCI recovery and partner segments, hosted drain, and root and public proof before lane activation |
 | DOM-042 | release discovery, the serialized mirror workflow, hosted GHCR and anonymous archive proof, and guarded root admission |
 

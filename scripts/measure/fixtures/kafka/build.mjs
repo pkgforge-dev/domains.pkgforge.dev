@@ -120,17 +120,19 @@ export function buildRecord({ offsetDelta, timestampDelta, key = null, value, he
   return Buffer.concat([varint(body.length), body]);
 }
 
-// A magic-2 batch of records [{timestamp, value, key?, headers?}], offsets
-// baseOffset and up, with its CRC-32C. control marks a control batch;
-// xerialChunk writes snappy as a xerial stream of blocks of that size.
-export function buildBatch({ baseOffset, records, codec = 'snappy', control = false, logAppendTime = false, xerialChunk = 0 }) {
+// A magic-2 batch of records with CRC-32C. Consecutive offsets start at
+// baseOffset unless the fixture supplies offsetDelta or lastOffsetDelta.
+// control marks a control batch and xerialChunk sizes its Snappy blocks.
+export function buildBatch({ baseOffset, records, codec = 'snappy', control = false, logAppendTime = false, xerialChunk = 0, lastOffsetDelta = records.length - 1 }) {
   const baseTimestamp = records[0].timestamp;
   const maxTimestamp = Math.max(...records.map((r) => r.timestamp));
-  const recBytes = Buffer.concat(records.map((r, i) => buildRecord({ offsetDelta: i, timestampDelta: r.timestamp - baseTimestamp, key: r.key ?? null, value: r.value, headers: r.headers ?? [] })));
+  const recBytes = Buffer.concat(
+    records.map((r, i) => buildRecord({ offsetDelta: r.offsetDelta ?? i, timestampDelta: r.timestamp - baseTimestamp, key: r.key ?? null, value: r.value, headers: r.headers ?? [] })),
+  );
   const attributes = CODEC[codec] | (logAppendTime ? 8 : 0) | (control ? 0x20 : 0);
   const afterCrc = Buffer.concat([
     int16(attributes),
-    int32(records.length - 1),
+    int32(lastOffsetDelta),
     int64(baseTimestamp),
     int64(maxTimestamp),
     int64(-1),

@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { buildBatch, metadataResponse, snappyCompress, varint, xerial } from "../../../scripts/measure/fixtures/kafka/build.mjs";
 import * as mjs from "../../../scripts/measure/kafka-protocol.mjs";
 import * as mjsSnappy from "../../../scripts/measure/snappy.mjs";
+import { isNonnegativeSafeInteger, lastBatchOffset, validBatchRecordOffset } from "../src/kafka-offsets.ts";
 import * as ts from "../src/kafka-protocol.ts";
 import * as tsSnappy from "../src/snappy.ts";
 
@@ -251,6 +252,59 @@ test("adapter kafka protocol: timestamp mode and an exact decoded-byte budget fo
       assert.throws(() => ts.decodeBatch(bytes, decoded.decodedBytes - 1), { kind: "limit" });
       assert.throws(() => ts.decodeBatch(bytes, ts.BATCH_HEADER - 1), { kind: "limit" });
     }
+  }
+});
+
+test("adapter kafka protocol: sparse and empty batches retain their declared envelope", () => {
+  const [first, second] = records(2);
+  const batch = (baseOffset: number, lastOffsetDelta: number, offsets: number[]) =>
+    buildBatch({ baseOffset, lastOffsetDelta, records: offsets.map((offsetDelta, i) => ({ ...(i === 0 ? first! : second!), offsetDelta })) });
+
+  // Compaction can remove records at either end and within the envelope.
+  const sparse = batch(40, 7, [2, 4]);
+  assert.deepEqual(both(sparse).port, both(sparse).script);
+  assert.deepEqual(
+    ts.decodeBatch(sparse).records.map(({ offset }) => offset),
+    [42, 44],
+  );
+  assert.equal(ts.decodeBatch(sparse).lastOffset, 47);
+  const empty = Buffer.from(batch(40, 7, [2]).subarray(0, ts.BATCH_HEADER));
+  empty.writeInt32BE(empty.length - 12, 8);
+  empty.writeInt16BE(0, 21);
+  empty.writeInt32BE(0, 57);
+  assert.deepEqual(ts.decodeBatch(reCrc(empty)).records, []);
+  assert.deepEqual(both(empty).port, both(empty).script);
+});
+
+test("adapter kafka protocol: batch bounds check record counts, safe offset arithmetic and strict record ordering", () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  assert.equal(isNonnegativeSafeInteger(-2_147_483_648), false);
+  assert.equal(isNonnegativeSafeInteger(-1), false);
+  assert.equal(isNonnegativeSafeInteger(0), true);
+  assert.equal(isNonnegativeSafeInteger(2_147_483_647), true);
+  assert.equal(lastBatchOffset(0, 0), 0);
+  assert.equal(lastBatchOffset(max - 1, 1), max);
+  for (const [base, delta] of [
+    [-1, 0],
+    [40, -1],
+    [max + 1, 0],
+    [max, 1],
+    [1.5, 2],
+    [1, 0.5],
+  ] as const)
+    assert.equal(lastBatchOffset(base, delta), null);
+  assert.equal(validBatchRecordOffset(0, -1, 0), true);
+  assert.equal(validBatchRecordOffset(44, 42, 47), true);
+  assert.equal(validBatchRecordOffset(47, 44, 47), true);
+  for (const [offset, previous, end] of [
+    [39, 39, 47],
+    [42, 42, 47],
+    [41, 42, 47],
+    [48, 45, 47],
+    [44.5, 42, 47],
+    [max + 1, max, max],
+  ] as const) {
+    assert.equal(validBatchRecordOffset(offset, previous, end), false);
   }
 });
 
