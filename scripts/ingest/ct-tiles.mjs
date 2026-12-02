@@ -35,7 +35,7 @@ async function readBounded(input, limit) {
   return Buffer.concat(chunks, length);
 }
 
-const readFile = (path, limit) => readBounded(createReadStream(path, { end: limit }), limit);
+export const readBoundedFile = (path, limit) => readBounded(createReadStream(path, { end: limit }), limit);
 
 // node:https consumes transfer framing and preserves Content-Encoding. The
 // total deadline covers DNS, headers and the complete bounded body.
@@ -121,13 +121,13 @@ export async function main(argv, { out = console.log, err = console.error } = {}
     const input =
       args['ct-list'] === 'ref'
         ? await readRefList(ghcrReader({ userAgent: USER_AGENT, timeoutMs: REQUEST_TIMEOUT_MS }), pin)
-        : { bytes: await readFile(args['ct-list'], LOG_LIST_MAX_BYTES), digest: null };
+        : { bytes: await readBoundedFile(args['ct-list'], LOG_LIST_MAX_BYTES), digest: null };
     const list = verifyLogList(input.bytes, pin);
     checkLogList(input.bytes);
-    const psl = await loadPsl(await readFile(args.psl, PSL_MAX_BYTES));
+    const psl = await loadPsl(await readBoundedFile(args.psl, PSL_MAX_BYTES));
     let wire = getTileWire;
     if (args.live !== true) {
-      const recording = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(args.recording, MAX_RECORDING_BYTES)));
+      const recording = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readBoundedFile(args.recording, MAX_RECORDING_BYTES)));
       wire = replayTileWire(parseRecording(recording, args.recording), USER_AGENT);
     }
     const tile = await readPinnedTile(list, { logId: args['log-id'], tile: Number(args.tile), width: Number(args.width) }, psl, wire, args['wire-sha256']);

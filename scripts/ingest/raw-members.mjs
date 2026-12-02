@@ -7,12 +7,12 @@ import { join } from 'node:path';
 import { canonicalJson, checkRawMember, checkWindow } from '@domains/adapter';
 import { annotationProblem, DIGEST, ghcrReader, MANIFEST_MAX_BYTES, memoryCache, rawTag, repoOf, SOURCE_URL, TITLE, WORKFLOW_RUN_ID } from '@domains/ghcr';
 import { isSecond } from '@domains/state';
+import { layerRanges } from '../ghcr/layer-ranges.mjs';
 import { readPaused } from '../ghcr/rate.mjs';
 import { USER_AGENT } from '../lib/user-agent.mjs';
 import { MEMBERS_TITLE, partName, RAW_MEDIA_TYPE, RAW_PART_BYTES, RAW_TYPE, rawMembersJson, writeRaw } from './writer.mjs';
 
 const READ_BYTES = 64 * 1024;
-const RANGE_BYTES = 1024 * 1024;
 const SHA256 = /^[0-9a-f]{64}$/;
 const OBS = repoOf('obs');
 const ANN = 'dev.pkgforge.domains.';
@@ -202,13 +202,9 @@ export async function verifyRawMembersOci({ digest, adapter, parser, url, inspec
   const manifest = await readPaused(`raw capture manifest ${digest}`, () => reader.getManifest(OBS, digest));
   if (size !== manifest.bytes.length) throw new Error('raw capture tag and manifest lengths differ');
   const layers = rawManifestLayers(manifest.json, plan, { ...spec, adapter, parser, url });
-  const receipt = await verify(plan, inspectMember, async (title, size, onChunk) => {
-    const { digest: blob } = layers.get(title);
-    for (let start = 0; start < size; start += RANGE_BYTES) {
-      const end = Math.min(start + RANGE_BYTES, size);
-      const range = await readPaused(`raw capture layer ${title} bytes ${start} to ${end - 1}`, () => reader.readRange(OBS, blob, start, end));
-      if (range.size !== size) throw new Error(`raw capture layer ${title} reports a different total length`);
-      await onChunk(Buffer.from(range.bytes.buffer, range.bytes.byteOffset, range.bytes.byteLength));
+  const receipt = await verify(plan, inspectMember, async (title, _size, onChunk) => {
+    for await (const bytes of layerRanges(reader, OBS, layers.get(title), title)) {
+      await onChunk(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
     }
   });
   for (const layer of receipt.layers) {

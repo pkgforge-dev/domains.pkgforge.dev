@@ -46,7 +46,7 @@ the only one.
 - Replayed the 116-offset certstream boundary in the ordinary runner. Two fixture runs kept the same cursor and wrote no raw object, pack or proposal. The dormant adapter now reports cut bounds for the offsets it verified, with decode budgets and checks on each batch's offsets. Live event-time ownership remains due (DOM-036).
 - Published the November 26 WhoisDS path capture and its payload anchor on `fa95240`. A same-digest hosted resume skipped the source stage and returned the same receipt. Independent anonymous reads verified both manifests, the 588,935 B ZIP and the decoded payload identity (DOM-028). [Capture](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233331044/attempts/1) and [resume](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233486211/attempts/1).
 - Built the dormant names-tile diagnostic and replayed three original gzip captures under Chrome v3 list 98.9 in Node and workerd. The source registry records all three operators. Tile coverage and root admission await the cursor, publication and hosted proofs in DOM-037.
-- Verified the dormant tile raw reader against a sealed registry and an ORAS local layout. The receipts bind the expected OBS tag, immutable manifest, exact index and payload. The closed window, cursor and segment partner recovery remain due (DOM-037).
+- Verified the dormant tile raw reader against a sealed registry and an ORAS local layout. A local recovery command read both exact OBS partners and emitted a cursor-preserving proposal only when both linked to the verified raw manifest and index (DOM-037).
 - Prepared and checked a correction to the shared CLI parser. DOM-013 records the local tests. Release verification remains due.
 - Restored the main checkout's local `core.worktree` after inherited Git settings redirected three test fixtures. The fixtures now isolate their Git subprocesses. DOM-013 records the three disposable-parent failures before the fix and the passing Windows runs after it.
 - Built the read-only first pass for the THC monthly archive. Loopback and independent fixtures verified the pinned read, resume, gzip and CSV checks and exact chunk planning. A September metadata check established the current primary CDN and release validators (DOM-042).
@@ -63,7 +63,7 @@ the only one.
 | DOM-027 | exact feed reconciliation for the admitted ISC inputs |
 | DOM-028 | indexed WhoisDS day attribution and the Cenk and Hagezi rolling-source evidence |
 | DOM-036 | source-backed event-time ownership or verified late repair, hosted drain and recovery, and root and public provenance proof before lane activation |
-| DOM-037 | closed source windows and cursor ownership, integration of verified raw OCI readback into partner recovery, hosted drain, and root and public proof before lane activation |
+| DOM-037 | closed source windows and cursor ownership, partner generation and restart, hosted drain, and root and public proof before lane activation |
 | DOM-042 | hosted prefix, full plan and GHCR proof, anonymous archive reconstruction, release discovery and guarded root admission |
 
 DOM-046 is open and waits on DOM-047 and DOM-058 (ruling 10).

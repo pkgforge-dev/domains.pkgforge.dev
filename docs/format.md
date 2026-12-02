@@ -1389,6 +1389,42 @@ of `scripts/ingest/writer.mjs`. A reader ignores a field of a member that
 it does not know. A names-tile member of DOM-037 adds a tile's log and
 number the same way.
 
+### 18.1 CT tile pair recovery
+
+`node scripts/ingest/ct-tile-recover.mjs --plan FILE --ct-list FILE --psl FILE`
+verifies the already-published raw object and both segments of one tile
+source window. Each segment carries these three OCI annotations:
+
+| Field | Value |
+| --- | --- |
+| `dev.pkgforge.domains.raw` | Raw object tag in `obs` |
+| `dev.pkgforge.domains.raw.manifest` | Full `sha256:` digest of the raw OCI manifest |
+| `dev.pkgforge.domains.raw.index` | Full `sha256:` digest of the canonical `members.json` layer |
+
+The caller holds a canonical JSON plan with one final newline and format
+`domains.ct-tile-recovery.v1`. It supplies the exact inputs from the
+publication attempt.
+
+| Field | Value |
+| --- | --- |
+| `source`, `window` | One tile operator's source id and its nonempty UTC `{ start, end }` in one hour. The end is exclusive. |
+| `ctListSha256`, `pslSha256` | Full lowercase hex hashes of the supplied files |
+| `stateDigest`, `rawDigest`, `partners` | Full OCI digests for the current state and raw manifest, and the pair as `{ names, domains }` |
+| `tiles` | Each captured member as `{ logId, tile, width, usedStart, usedEnd, length, sha256 }`. Consumed entries use absolute half-open offsets. Length and hash describe the original gzip. |
+| `partBytes` | Optional raw part size used for the capture. The default is the normal raw part size. |
+| `run`, `attempt`, `at` | Proposal context. Its time is at or after the window end. |
+
+The command checks the raw capture against the plan and each partner's
+OCI layers against its manifest. It verifies both DPK1 packs from those
+same layer bytes, then rechecks the three OBS tags and `state:latest`.
+On success stdout carries exactly one canonical [cursor proposal](#173-the-cursor-proposal)
+with both segments, their shared raw reference and the same cursor before
+and after. A missing or mismatched input leaves stdout empty. The command
+uses anonymous registry reads and temporary files for one partner at a time.
+The plan supplies the window and clip ownership. Publisher watermark
+measurement, construction of an absent partner and admission to the live
+root are separate ingest steps.
+
 ## 19. The certificate facts, `facts.json`
 
 A segment, and a day pack of `domains`, may carry one more layer,
