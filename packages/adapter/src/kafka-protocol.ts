@@ -27,7 +27,7 @@
 //
 // Usage: import { ... } from "./kafka-protocol.ts"   (or "@domains/adapter/kafka-protocol")
 // It is a module; it has no command line and no exit code.
-import { SnappyError, snappyKafka } from "./snappy.ts";
+import { SnappyError, SnappySizeError, snappyKafka } from "./snappy.ts";
 
 export const API = Object.freeze({ FETCH: 1, LIST_OFFSETS: 2, METADATA: 3, API_VERSIONS: 18 });
 // The version this module speaks for each API.
@@ -70,8 +70,8 @@ export class KafkaError extends Error {
 }
 
 // The kinds of a batch that did not decode: truncated, magic, crc, snappy, codec
-// (a codec this module cannot decode), records.
-export type DecodeKind = "truncated" | "magic" | "crc" | "snappy" | "codec" | "records";
+// (a codec this module cannot decode), records, limit (an optional decode cap).
+export type DecodeKind = "truncated" | "magic" | "crc" | "snappy" | "codec" | "records" | "limit";
 
 export class KafkaDecodeError extends Error {
   readonly kind: DecodeKind;
@@ -434,12 +434,16 @@ export function splitBatches(records: Uint8Array): { batches: SplitBatch[]; part
   return { batches, partial: records.length - pos };
 }
 
-function decompress(codec: number, payload: Uint8Array): Uint8Array {
-  if (codec === 0) return payload;
+function decompress(codec: number, payload: Uint8Array, maxBytes: number): Uint8Array {
+  if (codec === 0) {
+    if (payload.length > maxBytes) throw new KafkaDecodeError("limit", `the payload length ${payload.length} exceeds the remaining ${maxBytes}-byte decode budget`);
+    return payload;
+  }
   if (codec === 2) {
     try {
-      return snappyKafka(payload);
+      return snappyKafka(payload, maxBytes);
     } catch (e) {
+      if (e instanceof SnappySizeError) throw new KafkaDecodeError("limit", e.message);
       throw new KafkaDecodeError("snappy", e instanceof SnappyError ? e.message : `snappy decompression failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
@@ -498,14 +502,16 @@ export interface DecodedBatch {
   lastOffset: number;
   codec: string;
   isControl: boolean;
+  timestampType: "create_time" | "log_append_time";
   recordCount: number;
   records: KafkaRecord[];
   decodedBytes: number;
 }
 
 // Decodes one magic-2 batch: checks its CRC-32C, decompresses it, and parses
-// exactly the records its header declares. Throws KafkaDecodeError on any failure.
-export function decodeBatch(bytes: Uint8Array): DecodedBatch {
+// exactly the records its header declares. An optional byte cap includes the
+// header and is checked before allocating the uncompressed payload.
+export function decodeBatch(bytes: Uint8Array, maxDecodedBytes = Infinity): DecodedBatch {
   if (bytes.length < BATCH_HEADER) throw new KafkaDecodeError("truncated", `a batch of ${bytes.length} byte(s) is shorter than the ${BATCH_HEADER}-byte header`);
   const view = viewOf(bytes);
   const magic = view.getInt8(B.magic);
@@ -522,7 +528,8 @@ export function decodeBatch(bytes: Uint8Array): DecodedBatch {
     logAppendTime: (attributes & 8) !== 0,
   };
   const recordCount = view.getInt32(B.recordCount);
-  const decoded = decompress(codec, bytes.subarray(B.records));
+  if (maxDecodedBytes < BATCH_HEADER) throw new KafkaDecodeError("limit", `the header exceeds the remaining ${maxDecodedBytes}-byte decode budget`);
+  const decoded = decompress(codec, bytes.subarray(B.records), maxDecodedBytes - BATCH_HEADER);
   const r = new Reader(decoded, `batch at offset ${base.baseOffset}`, true);
   const records: KafkaRecord[] = [];
   for (let i = 0; i < recordCount; i++) records.push(readRecord(r, base));
@@ -532,6 +539,7 @@ export function decodeBatch(bytes: Uint8Array): DecodedBatch {
     lastOffset: base.baseOffset + view.getInt32(B.lastOffsetDelta),
     codec: codecName(codec),
     isControl: (attributes & 0x20) !== 0,
+    timestampType: base.logAppendTime ? "log_append_time" : "create_time",
     recordCount,
     records,
     decodedBytes: BATCH_HEADER + decoded.length,

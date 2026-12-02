@@ -133,9 +133,16 @@ export class Observations {
     else this.stats.log_overflow += 1;
   }
 
-  add(event: Event): void {
+  add(event: Event, maxKeys = Infinity): boolean {
+    let remaining = maxKeys - this.keys;
+    if (event.names.size + event.domains.size > remaining) {
+      for (const name of event.names.keys()) if (!this.names.has(name)) remaining -= 1;
+      for (const domain of event.domains) if (!this.domains.has(domain)) remaining -= 1;
+      if (remaining < 0) return false;
+    }
     for (const [name, flags] of event.names) observe(this.names, name, event.seen, flags);
     for (const domain of event.domains) observe(this.domains, domain, event.seen, 0);
+    return true;
   }
 
   get keys(): number {

@@ -1,0 +1,88 @@
+// Read a digest-pinned PSL anonymously before opening the Kafka probe.
+import { parseArgs } from 'node:util';
+import { artifactType, ghcrReader, MANIFEST_MAX_BYTES, parseManifest, repoOf, SOURCE_URL } from '@domains/ghcr';
+import { loadPsl } from '@domains/names';
+import { USER_AGENT } from '../lib/user-agent.mjs';
+import { DEFAULT_URL, MAX_BYTES } from '../ref/fetch-psl.mjs';
+import { isMain, run, UsageError } from './kafka-cli.mjs';
+import { cutTimes, measure, SCHEMA, sha256 } from './oi-cs-skew.mjs';
+import { reserveReceipt } from './oi-cs-skew-output.mjs';
+
+const DIGEST = /^sha256:[a-f0-9]{64}$/;
+const HASH = /^[a-f0-9]{64}$/;
+const ANN = 'dev.pkgforge.domains.';
+const OPTIONS = Object.fromEntries(['anchor', 'psl-manifest', 'psl-sha256', 'out'].map((key) => [key, { type: 'string' }]));
+const USAGE = 'usage: node scripts/measure/oi-cs-skew-cli.mjs --anchor UTC --psl-manifest sha256:HEX --psl-sha256 HEX --out FILE';
+
+export async function loadPinnedPsl(reader, manifest, sha) {
+  if (!DIGEST.test(manifest) || !HASH.test(sha)) throw new Error('require the full manifest digest and PSL SHA-256');
+  const repo = repoOf('ref');
+  const response = await reader.getManifest(repo, manifest);
+  if (response.bytes.byteLength > MANIFEST_MAX_BYTES || response.digest !== manifest || `sha256:${sha256(response.bytes)}` !== manifest) {
+    throw new Error('PSL manifest bytes differ from the digest pin or exceed the manifest limit');
+  }
+  const json = parseManifest(response.bytes, manifest);
+  const layer = json.layers?.[0];
+  const ann = json.annotations;
+  if (
+    json.artifactType !== artifactType('ref') ||
+    json.layers?.length !== 1 ||
+    json.manifests !== undefined ||
+    layer?.annotations?.['org.opencontainers.image.title'] !== 'public_suffix_list.dat' ||
+    layer.mediaType !== 'text/plain' ||
+    layer.digest !== `sha256:${sha}` ||
+    ann?.[`${ANN}sha256`] !== sha ||
+    ann[`${ANN}url`] !== DEFAULT_URL ||
+    ann[`${ANN}bytes`] !== String(layer.size) ||
+    ann['org.opencontainers.image.source'] !== SOURCE_URL
+  ) {
+    throw new Error('the ref manifest does not describe the pinned Public Suffix List');
+  }
+  if (layer.size < 1 || layer.size > MAX_BYTES) throw new Error('pinned PSL layer exceeds the file limit or is empty');
+  const { bytes } = await reader.readRange(repo, layer.digest, 0, layer.size, { signal: AbortSignal.timeout(15_000) });
+  if (bytes.byteLength !== layer.size || sha256(bytes) !== sha) throw new Error('PSL layer differs from the byte pin');
+  const psl = await loadPsl(bytes);
+  return { psl, manifest };
+}
+
+function options(argv) {
+  let args;
+  try {
+    const { values, tokens } = parseArgs({ args: argv, options: OPTIONS, tokens: true });
+    if (tokens.length !== Object.keys(OPTIONS).length || new Set(tokens.map((token) => token.name)).size !== tokens.length) throw new Error('one value per input required');
+    args = values;
+    cutTimes(args.anchor);
+  } catch (error) {
+    throw new UsageError(`${error.message}\n${USAGE}`);
+  }
+  if (!DIGEST.test(args['psl-manifest']) || !HASH.test(args['psl-sha256']) || !args.out || args.out.includes('\0') || Date.parse(args.anchor) > Date.now()) throw new UsageError(USAGE);
+  return args;
+}
+
+export async function main(argv, { reader, measureProbe = measure, out = console.log } = {}) {
+  const args = options(argv);
+  const receipt = reserveReceipt(args.out);
+  let result;
+  try {
+    try {
+      const pin = await loadPinnedPsl(reader ?? ghcrReader({ userAgent: USER_AGENT, timeoutMs: 8000 }), args['psl-manifest'], args['psl-sha256']);
+      result = await measureProbe(args.anchor, pin);
+    } catch (error) {
+      const missing = {
+        schema: SCHEMA,
+        anchor: args.anchor,
+        psl: { manifest: args['psl-manifest'], sha256: args['psl-sha256'] },
+        complete: false,
+        error: { code: error.code ?? 'preflight', message: error.message },
+      };
+      result = { ...missing, receipt_sha256: sha256(JSON.stringify(missing)) };
+    }
+    receipt.write(result);
+  } finally {
+    receipt.close();
+  }
+  out(`oi-cs-skew: wrote ${receipt.file}; ${result.complete ? 'complete' : 'incomplete'}; receipt sha256:${result.receipt_sha256}`);
+  return result.complete ? 0 : 1;
+}
+
+if (isMain(import.meta.url)) await run('oi-cs-skew', main);

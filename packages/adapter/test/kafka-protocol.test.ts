@@ -42,7 +42,15 @@ interface AnyBatch {
   records: { offset: number; timestamp: number; key: Uint8Array | null; value: Uint8Array | null }[];
 }
 
-const plain = (d: AnyBatch) => ({ ...d, records: d.records.map((r) => ({ offset: r.offset, timestamp: r.timestamp, key: hex(r.key), value: hex(r.value) })) });
+const plain = (d: AnyBatch) => ({
+  baseOffset: d.baseOffset,
+  lastOffset: d.lastOffset,
+  codec: d.codec,
+  isControl: d.isControl,
+  recordCount: d.recordCount,
+  decodedBytes: d.decodedBytes,
+  records: d.records.map((r) => ({ offset: r.offset, timestamp: r.timestamp, key: hex(r.key), value: hex(r.value) })),
+});
 
 // The outcome of a decode: the batch, or the error's kind and message.
 function outcome(decode: () => AnyBatch): unknown {
@@ -225,6 +233,24 @@ test("adapter kafka protocol: a flipped byte, a broken snappy payload, a wrong r
     assert.deepEqual(port, script, name);
     assert.equal((port as { error: string }).error, "KafkaDecodeError", name);
     assert.equal((port as { kind: string }).kind, kind, name);
+  }
+});
+
+test("adapter kafka protocol: timestamp mode and an exact decoded-byte budget for each supported codec", () => {
+  const input = records(12);
+  for (const encoding of [{ codec: "none" }, { codec: "snappy" }, { codec: "snappy", xerialChunk: 64 }]) {
+    for (const logAppendTime of [false, true]) {
+      const bytes = buildBatch({ baseOffset: 17, records: input, ...encoding, logAppendTime });
+      const decoded = ts.decodeBatch(bytes);
+      assert.equal(decoded.timestampType, logAppendTime ? "log_append_time" : "create_time");
+      assert.deepEqual(
+        decoded.records.map((r) => r.timestamp),
+        input.map((record) => (logAppendTime ? input.at(-1)!.timestamp : record.timestamp)),
+      );
+      assert.deepEqual(ts.decodeBatch(bytes, decoded.decodedBytes), decoded);
+      assert.throws(() => ts.decodeBatch(bytes, decoded.decodedBytes - 1), { kind: "limit" });
+      assert.throws(() => ts.decodeBatch(bytes, ts.BATCH_HEADER - 1), { kind: "limit" });
+    }
   }
 });
 

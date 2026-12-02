@@ -25,6 +25,8 @@ export class SnappyError extends Error {
   }
 }
 
+export class SnappySizeError extends SnappyError {}
+
 // The xerial header: 0x82 'S' 'N' 'A' 'P' 'P' 'Y' 0x00, then a version and a
 // compatible version, int32 each. Chunks follow, each an int32 length and a raw block.
 const XERIAL_MAGIC: readonly number[] = [0x82, 0x53, 0x4e, 0x41, 0x50, 0x50, 0x59, 0x00];
@@ -51,8 +53,9 @@ function preamble(src: Uint8Array): { len: number; p: number } {
 }
 
 // Decodes one raw snappy block. Throws SnappyError on any malformed input.
-export function snappyRaw(src: Uint8Array): Uint8Array {
+export function snappyRaw(src: Uint8Array, maxBytes = Infinity): Uint8Array {
   const { len, p: start } = preamble(src);
+  if (len > maxBytes) throw new SnappySizeError(`the declared length ${len} exceeds the remaining ${maxBytes}-byte decode budget`);
   const out = new Uint8Array(len);
   let p = start;
   let o = 0;
@@ -110,8 +113,8 @@ export function isXerial(b: Uint8Array): boolean {
 
 // Decodes a Kafka snappy payload: the xerial stream when it carries the header,
 // a raw block otherwise (librdkafka writes raw blocks).
-export function snappyKafka(b: Uint8Array): Uint8Array {
-  if (!isXerial(b)) return snappyRaw(b);
+export function snappyKafka(b: Uint8Array, maxBytes = Infinity): Uint8Array {
+  if (!isXerial(b)) return snappyRaw(b, maxBytes);
   const parts: Uint8Array[] = [];
   let total = 0;
   let p = XERIAL_HEADER;
@@ -120,7 +123,7 @@ export function snappyKafka(b: Uint8Array): Uint8Array {
     const n = ((b[p]! << 24) | (b[p + 1]! << 16) | (b[p + 2]! << 8) | b[p + 3]!) >>> 0;
     p += 4;
     if (n === 0 || p + n > b.length) throw new SnappyError(`a xerial chunk declares ${n} byte(s) with ${b.length - p} left`);
-    const part = snappyRaw(b.subarray(p, p + n));
+    const part = snappyRaw(b.subarray(p, p + n), maxBytes - total);
     parts.push(part);
     total += part.length;
     p += n;
