@@ -10,7 +10,7 @@ import { DEFAULT_URL, MAX_BYTES } from '../ref/fetch-psl.mjs';
 import { FakeBroker, makePartition } from './fixtures/kafka/broker.mjs';
 import { buildBatch, frame, listOffsetsResponse } from './fixtures/kafka/build.mjs';
 import { loadPinnedPsl, main } from './oi-cs-skew-cli.mjs';
-import { cutTimes, LIMITS, measure, sha256 } from './oi-cs-skew.mjs';
+import { cutTimes, DRAIN_LIMITS, DRAIN_SCHEMA, LIMITS, measure, SCHEMA, sha256 } from './oi-cs-skew.mjs';
 
 const ANCHOR = '2026-12-02T00:00:00.000Z';
 const TIMES = cutTimes(ANCHOR);
@@ -254,6 +254,147 @@ test('certstream skew keeps an incomplete receipt when resource budgets or Kafka
   assert.equal((await sample(part)).result.error.code, 'crc');
 });
 
+const SMALL_DRAIN = { ...DRAIN_LIMITS, offsets_per_block: 4, offsets: 12 };
+
+function drainPartition(recent = 16) {
+  const end = Date.parse(ANCHOR);
+  const records = [1260, 1200, 1020, 1019, 990, 540, 510, 240, 239, 238, 210, 30].map((minutes) => input(end - minutes * 60_000, ['old.example.com']));
+  const padding = 'a'.repeat(122_000);
+  for (let i = 0; i < recent; i += 1) {
+    const timestamp = end - 5000 + i;
+    if (i === 9) records.push({ timestamp, value: '{' });
+    else records.push(input(timestamp, ['repeated.example.com'], { padding, ...(i === 4 ? { seen: end / 1000 - 3600 } : {}) }));
+  }
+  records.push(input(end, ['exclusive.example.com']));
+  return makePartition({ baseOffset: FIRST, records, perBatch: 6, codec: 'none' });
+}
+
+function readDrainFixture(broker, { pin = OFFLINE_PIN, ...options } = {}) {
+  let ticks = 0;
+  return measure(ANCHOR, pin, { mode: 'drain', limits: SMALL_DRAIN, clock: () => ticks++, now: () => NOW, connect: fixtureConnect(broker), ...options });
+}
+
+test('certstream drain pins one span, accounts for each parser block and brackets broker head movement', async () => {
+  const part = drainPartition();
+  const broker = new FakeBroker({ [TOPIC]: [part] });
+  const initialHead = part.hwm;
+  const normal = broker.handle.bind(broker);
+  broker.handle = (request) => {
+    const answer = normal(request);
+    if (request.readInt16BE(0) === 1 && part.hwm === initialHead) {
+      const append = makePartition({ baseOffset: initialHead, records: [input(NOW + 1, ['new.example.com']), input(NOW + 2, ['new.example.com'])] });
+      part.batches.push(...append.batches);
+      part.hwm = append.hwm;
+      part.earliest += 1;
+    }
+    return answer;
+  };
+  const result = await readDrainFixture(broker);
+  assert.equal(DRAIN_LIMITS.offsets_per_block, 50_000);
+  assert.equal(DRAIN_LIMITS.offsets, 150_000);
+  assert.equal(result.schema, DRAIN_SCHEMA);
+  assert.equal(result.complete, true, JSON.stringify(result.error));
+  assert.deepEqual(result.plan.range, { start: FIRST + 16, stop: FIRST + 28, status: 'ready' });
+  assert.deepEqual(
+    result.plan.arrivals.map(({ offsets }) => offsets),
+    [2, 1, 3, 17],
+  );
+  assert.deepEqual(
+    result.plan.arrivals.map(({ offsets_per_second }) => offsets_per_second),
+    [2, 1, 3, 17].map((n) => n / 1800),
+  );
+  assert.deepEqual(result.plan.bootstrap, { timestamp: '2026-12-01T04:00:00.000Z', offset: FIRST + 1, status: 'ready', retained_prefix_offsets: 1, backlog_offsets: 28 });
+  assert.equal(result.head_observations.head_advance_offsets, 2);
+  assert.equal(result.head_observations.earliest_advance_offsets, 1);
+  assert.equal(result.head_observations.final.head, initialHead + 2);
+  const headElapsed = result.head_observations.final.head_elapsed_us - result.head_observations.initial_head_elapsed_us;
+  assert.equal(result.head_observations.offsets_per_second, 2_000_000 / headElapsed);
+  assert.deepEqual(
+    broker.requests.map(({ apiKey }) => apiKey),
+    [18, 3, ...Array(11).fill(2), 1, 1, 1, 2, 2],
+  );
+  assert.equal(result.drain.fetch_frames, 3);
+  assert.equal(result.drain.processed, 12);
+  assert.equal(result.drain.offsets_per_second, 12_000_000 / result.drain.elapsed_us);
+  assert.equal(result.drain.envelope_before, 4);
+  assert.equal(result.drain.envelope_after, 1);
+  assert.equal(result.drain.raw_sha256, sha256(Buffer.concat(part.batches.slice(2, 5).map(({ bytes }) => bytes))));
+  for (const [i, block] of result.drain.blocks.entries()) {
+    assert.deepEqual([block.start, block.stop, block.processed], [FIRST + 16 + 4 * i, FIRST + 20 + 4 * i, 4]);
+    assert.deepEqual(block.timestamp_types, { create_time: 4, log_append_time: 0 });
+    assert.equal(block.counts.messages, 4);
+    assert.equal(block.counts.malformed, i === 1 ? 1 : 0);
+    assert.equal(block.counts.names, 1);
+    assert.equal(block.counts.domains, 1);
+  }
+  const { receipt_sha256: receipt, ...body } = result;
+  const { sha256: planDigest, ...plan } = result.plan;
+  const { anchor, topic, partition, psl, limits } = result;
+  assert.equal(receipt, sha256(JSON.stringify(body)));
+  assert.equal(planDigest, sha256(JSON.stringify({ anchor, topic, partition, psl, limits, ...plan })));
+});
+
+test('certstream drain exposes partial budget evidence without a completed read rate', async () => {
+  const part = drainPartition();
+  for (const [override, evidence, frames, processed] of [
+    [{ fetch_wire_bytes: 1 }, /Fetch wire budget/, 0, 0],
+    [{ decoded_bytes: 1 }, /decode budget/, 1, 0],
+    [{ decoded_fetch_bytes: 1 }, /decode budget/, 1, 0],
+    [{ fetch_frames: 1 }, /Fetch requests/, 1, 2],
+    [{ value_bytes: 1 }, /value bytes/, 1, 0],
+    [{ keys_per_block: 1 }, /observation keys/, 1, 0],
+  ]) {
+    const result = await readDrainFixture(new FakeBroker({ [TOPIC]: [part] }), { limits: { ...SMALL_DRAIN, ...override } });
+    assert.equal(result.complete, false);
+    assert.equal(result.error.code, 'limit');
+    assert.match(result.error.message, evidence);
+    assert.equal(result.drain.fetch_frames, frames);
+    assert.equal(result.drain.processed, processed);
+    assert.equal(result.drain.processed_stop, result.plan.range.start + processed);
+    assert.equal(result.drain.offsets_per_second, null);
+    assert.equal(result.head_observations.final, null);
+    if (override.keys_per_block === 1) assert.equal(result.drain.blocks[0].counts.messages, 1);
+    const { receipt_sha256: receipt, ...body } = result;
+    assert.equal(receipt, sha256(JSON.stringify(body)));
+  }
+  let clock = 0;
+  const broker = new FakeBroker({ [TOPIC]: [part] });
+  const normal = broker.handle.bind(broker);
+  broker.handle = (request) => {
+    if (request.readInt16BE(0) === 1) clock = SMALL_DRAIN.wall_ms + 1;
+    return normal(request);
+  };
+  const stopped = await readDrainFixture(broker, { clock: () => clock });
+  assert.equal(stopped.complete, false);
+  assert.equal(stopped.error.code, 'limit');
+  assert.match(stopped.error.message, /elapsed ms/);
+  assert.equal(stopped.drain.fetch_frames, 1);
+  assert.equal(stopped.drain.processed, 0);
+  assert.equal(stopped.drain.offsets_per_second, null);
+});
+
+test('certstream drain separates a short broker interval and an unproved retention prefix from a completed read', async () => {
+  const short = new FakeBroker({ [TOPIC]: [drainPartition(4)] });
+  const stopped = await readDrainFixture(short);
+  assert.equal(stopped.complete, false);
+  assert.equal(stopped.plan.range.status, 'short');
+  assert.equal(stopped.drain, null);
+  assert.equal(stopped.totals.fetch_requests, 0);
+  assert.equal(
+    short.requests.some(({ apiKey }) => apiKey === 1),
+    false,
+  );
+
+  const part = drainPartition();
+  part.earliest += 1;
+  const incomplete = await readDrainFixture(new FakeBroker({ [TOPIC]: [part] }));
+  assert.equal(incomplete.complete, false);
+  assert.equal(incomplete.plan.bootstrap.status, 'retained_window_unproved');
+  assert.equal(incomplete.plan.bootstrap.retained_prefix_offsets, null);
+  assert.equal(incomplete.drain.complete, true);
+  assert.equal(incomplete.drain.processed, 12);
+});
+
 function pslFixture({ rewrite = () => {}, content = PSL_BYTES } = {}) {
   const sha = sha256(PSL_BYTES);
   const json = {
@@ -333,8 +474,32 @@ test('certstream skew checks the immutable OCI manifest, bounded layer and loade
   });
   assert.equal(passed, 0);
   const updated = JSON.parse(readFileSync(newFile, 'utf8'));
+  assert.equal(updated.schema, SCHEMA);
   assert.deepEqual(updated.psl, { sha256: good.sha, manifest: good.manifest });
   assert.equal(updated.complete, true);
+});
+
+test('certstream drain uses the same pinned PSL and writes only a drain receipt via the CLI', async (t) => {
+  const good = pslFixture();
+  const dir = temporaryDirectory(t);
+  const file = join(dir, 'drain.json');
+  const broker = new FakeBroker({ [TOPIC]: [drainPartition()] });
+  const exit = await main([...cliArgs(good, file), '--mode', 'drain'], {
+    reader: good.reader,
+    measureProbe: (anchor, pin, options) => {
+      assert.equal(anchor, ANCHOR);
+      assert.deepEqual(options, { mode: 'drain' });
+      return readDrainFixture(broker, { ...options, pin });
+    },
+    out: () => {},
+  });
+  assert.equal(exit, 0);
+  assert.deepEqual(readdirSync(dir), ['drain.json']);
+  const receipt = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(receipt.schema, DRAIN_SCHEMA);
+  assert.equal(receipt.complete, true);
+  assert.deepEqual(receipt.psl, { sha256: good.sha, manifest: good.manifest });
+  await assert.rejects(main([...cliArgs(good, join(dir, 'invalid.json')), '--mode', 'unknown'], { reader: assert.fail, measureProbe: assert.fail }), { name: 'UsageError' });
 });
 
 test('certstream skew refuses invalid output syntax and existing output paths before input reads', async (t) => {

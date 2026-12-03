@@ -15,9 +15,8 @@ const ASK = { topic: TOPIC, partition: 0 };
 const PARTITION_KEY = partitionKey(TOPIC, ASK.partition);
 const TIMESTAMP_TYPES = ['create_time', 'log_append_time'];
 export const SCHEMA = 'domains.pkgforge.dev/measure/DOM-036/oi-cs-skew@1';
-export const LIMITS = Object.freeze({
-  offsets_per_side: 2500,
-  offsets: 50_000,
+export const DRAIN_SCHEMA = 'domains.pkgforge.dev/measure/DOM-036/oi-cs-drain@1';
+const COMMON_LIMITS = {
   wall_ms: 60_000,
   fetch_frames: 96,
   fetch_wire_bytes: 32 * 1024 * 1024,
@@ -27,7 +26,23 @@ export const LIMITS = Object.freeze({
   decoded_batch_bytes: 8 * 1024 * 1024,
   batch_records: 50_000,
   value_bytes: 128 * 1024,
+};
+export const LIMITS = Object.freeze({
+  offsets_per_side: 2500,
+  offsets: 50_000,
+  ...COMMON_LIMITS,
   keys_per_side: 150_000,
+});
+const BLOCKS = 3;
+const ARRIVAL_WINDOW_MIN = 30;
+const ARRIVAL_START_MINUTES = [1020, 540, 240, 30];
+const BOOTSTRAP_MS = 20 * 60 * MINUTE_MS;
+export const DRAIN_LIMITS = Object.freeze({
+  offsets_per_block: COMMON_LIMITS.batch_records,
+  offsets: BLOCKS * COMMON_LIMITS.batch_records,
+  ...COMMON_LIMITS,
+  decoded_fetch_bytes: 2 * COMMON_LIMITS.decoded_batch_bytes,
+  keys_per_block: LIMITS.keys_per_side,
 });
 const FETCH = { maxWaitMs: 300, maxBytes: 1024 * 1024 };
 const FRAMES = { smallFrame: 1024 * 1024, frameSlack: 1024 * 1024 };
@@ -46,6 +61,24 @@ const DEFINITIONS = {
   keys_per_side: 'cap on retained distinct names and domains; a value is parsed into temporary per-payload keys before admission',
   kafka_minus_seen_ms: 'Kafka record milliseconds minus payload seen seconds times 1000, by Kafka timestamp type; nearest-rank percentiles',
   seen_backstep: 'payload seen decreases between consecutive parsed records within a cut, through a timestamp-type or side change',
+};
+const DRAIN_DEFINITIONS = {
+  selected: DEFINITIONS.selected,
+  fetch_requests: DEFINITIONS.fetch_requests,
+  fetch_frames: DEFINITIONS.fetch_frames,
+  fetch_wire_bytes: DEFINITIONS.fetch_wire_bytes,
+  socket_bytes: DEFINITIONS.socket_bytes,
+  wall_ms: DEFINITIONS.wall_ms,
+  raw_sha256: 'SHA-256 of complete, decoded and CRC-checked batch envelopes for this read, in Fetch order',
+  envelope: DEFINITIONS.envelope,
+  interval_rate: 'difference of two ListOffsets broker timestamp index lookups divided by requested interval seconds',
+  head_rate: 'difference of two ListOffsets LATEST replies divided by elapsed time between their receipt',
+  bootstrap_margin: 'offset indexed at 20 hours before the anchor minus the initial earliest offset',
+  bootstrap_backlog: 'initial exclusive head minus the offset indexed at 20 hours before the anchor',
+  processed: 'selected offsets whose records completed control handling or the production parser and aggregation',
+  block_counts: 'production parser statistics for each aggregation block; a partial block can include the last attempted payload in parser counters',
+  drain_rate: 'processed offsets divided by elapsed Fetch, decode, parse and aggregation time on a completed contiguous read',
+  coverage: 'offset evidence from a retained sample. This instrument supplies no payload-time watermark, verify, upload, or scheduled throughput measurement',
 };
 
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -77,9 +110,8 @@ function chooseSide(from, through, lo, hi, before, count) {
 function planCut(cut, triplet, bounds, count) {
   const [lo, at, hi] = triplet;
   const plan = { cut: iso(cut), list_offsets: { previous: lo, boundary: at, next: hi }, status: 'ready', sides: null };
-  if (triplet.includes(-1)) return { ...plan, status: 'timestamp_missing' };
-  if (!triplet.every(isOffset) || lo > at || at > hi) return { ...plan, status: 'invalid_offsets' };
-  if (lo <= bounds.earliest || hi >= bounds.head) return { ...plan, status: 'retained_window_unproved' };
+  const status = offsetWindowStatus(triplet, bounds);
+  if (status !== 'ready') return { ...plan, status };
   return {
     ...plan,
     sides: {
@@ -87,6 +119,13 @@ function planCut(cut, triplet, bounds, count) {
       after: chooseSide(cut, cut + WINDOW_MS, at, hi, false, count),
     },
   };
+}
+
+function offsetWindowStatus(offsets, bounds) {
+  if (offsets.includes(-1)) return 'timestamp_missing';
+  if (!offsets.every(isOffset) || offsets.some((offset, index) => index > 0 && offset < offsets[index - 1])) return 'invalid_offsets';
+  if (offsets[0] <= bounds.earliest || offsets.at(-1) >= bounds.head) return 'retained_window_unproved';
+  return 'ready';
 }
 
 function requireWithin(total, limit, what) {
@@ -193,13 +232,7 @@ function observeSide(plan, psl) {
   };
 }
 
-async function readCut(connection, bounds, cut, psl, result, limits, checkClock) {
-  const { before, after } = cut.sides;
-  const start = before.start;
-  const stop = after.stop;
-  const at = after.start;
-  const beforeStats = observeSide(before, psl);
-  const afterStats = observeSide(after, psl);
+async function readOffsets(connection, bounds, { start, stop }, totals, limits, checkClock, { consume, report }) {
   const raw = createHash('sha256');
   const stats = {
     next_offset: start,
@@ -214,12 +247,10 @@ async function readCut(connection, bounds, cut, psl, result, limits, checkClock)
     envelope_after: 0,
     trailing_fetch_bytes: 0,
   };
-  const totals = result.totals;
   const add = (key, amount) => {
     stats[key] += amount;
     totals[key] += amount;
   };
-  let previousSeen = null;
   let offset = start;
   let complete = false;
   try {
@@ -239,6 +270,7 @@ async function readCut(connection, bounds, cut, psl, result, limits, checkClock)
       if (part.highWatermark < bounds.head) throw new ProbeFault('head_regressed', `Fetch watermark ${part.highWatermark} below pinned head ${bounds.head}`);
       add('trailing_fetch_bytes', part.partial);
       const requestOffset = offset;
+      let frameDecoded = 0;
       for (const batch of part.batches) {
         if (offset === stop) break;
         if (!isOffset(batch.baseOffset) || !isOffset(batch.lastOffset) || batch.lastOffset < batch.baseOffset) throw new ProbeFault('decode', 'invalid batch offsets');
@@ -247,7 +279,8 @@ async function readCut(connection, bounds, cut, psl, result, limits, checkClock)
         if (batch.recordCount !== null && batch.recordCount < 1) throw new ProbeFault('decode', `invalid record count at offset ${batch.baseOffset}`);
         requireWithin(batch.recordCount ?? 0, limits.batch_records, `batch records at offset ${batch.baseOffset}`);
         requireWithin(totals.raw_batch_bytes + batch.size, limits.raw_batch_bytes, 'raw batch bytes');
-        const decoded = decodeBatch(batch.bytes, Math.min(limits.decoded_batch_bytes, limits.decoded_bytes - totals.decoded_bytes));
+        const decoded = decodeBatch(batch.bytes, Math.min(limits.decoded_batch_bytes, limits.decoded_bytes - totals.decoded_bytes, (limits.decoded_fetch_bytes ?? Infinity) - frameDecoded));
+        frameDecoded += decoded.decodedBytes;
         add('decoded_bytes', decoded.decodedBytes);
         add('decoded_records', decoded.recordCount);
         add('batches', 1);
@@ -266,11 +299,10 @@ async function readCut(connection, bounds, cut, psl, result, limits, checkClock)
           } else {
             if (record.offset !== offset) throw new ProbeFault('offset_overlap', `expected selected offset ${offset}; got ${record.offset}`);
             requireWithin(totals.selected + 1, limits.offsets, 'selected offsets');
-            const side = offset < at ? beforeStats : afterStats;
             offset += 1;
             stats.next_offset = offset;
             totals.selected += 1;
-            previousSeen = side.add(record, decoded, previousSeen, limits);
+            consume(record, decoded);
           }
         }
         if (next !== decoded.lastOffset + 1) throw new ProbeFault('offset_gap', `batch at offset ${batch.baseOffset} ends at ${next - 1} before declared ${decoded.lastOffset}`);
@@ -280,20 +312,117 @@ async function readCut(connection, bounds, cut, psl, result, limits, checkClock)
     checkClock();
     complete = true;
   } finally {
-    result.cuts.push({ cut: cut.cut, ...stats, raw_sha256: stats.batches === 0 ? null : raw.digest('hex'), complete, before: beforeStats.result(), after: afterStats.result() });
+    report({ ...stats, raw_sha256: stats.batches === 0 ? null : raw.digest('hex'), complete });
   }
 }
 
-export async function measure(anchor, pin, { limits = LIMITS, clock = () => performance.now(), now = Date.now, connect } = {}) {
-  for (const [key, max] of Object.entries(LIMITS)) {
+async function readCut(connection, bounds, cut, psl, result, limits, checkClock) {
+  const { before, after } = cut.sides;
+  const beforeStats = observeSide(before, psl);
+  const afterStats = observeSide(after, psl);
+  let previousSeen = null;
+  await readOffsets(connection, bounds, { start: before.start, stop: after.stop }, result.totals, limits, checkClock, {
+    consume(record, decoded) {
+      const side = record.offset < after.start ? beforeStats : afterStats;
+      previousSeen = side.add(record, decoded, previousSeen, limits);
+    },
+    report(stats) {
+      result.cuts.push({ cut: cut.cut, ...stats, before: beforeStats.result(), after: afterStats.result() });
+    },
+  });
+}
+
+const elapsedUs = (clock, started) => Math.ceil((clock() - started) * 1000);
+
+async function readDrain(connection, bounds, range, psl, result, limits, clock, checkClock) {
+  const blocks = [];
+  let observations = new Observations(psl);
+  let start = range.start;
+  let processed = 0;
+  let control = 0;
+  let timestampTypes = { create_time: 0, log_append_time: 0 };
+  const finishBlock = () => {
+    const counts = observations.counts();
+    if (processed > 0 || counts.messages > 0) blocks.push({ start, stop: start + processed, processed, control, timestamp_types: timestampTypes, counts });
+  };
+  const started = clock();
+  await readOffsets(connection, bounds, range, result.totals, limits, checkClock, {
+    consume(record, decoded) {
+      if (processed === limits.offsets_per_block) {
+        finishBlock();
+        start += processed;
+        observations = new Observations(psl);
+        processed = 0;
+        control = 0;
+        timestampTypes = { create_time: 0, log_append_time: 0 };
+      }
+      if (decoded.isControl) control += 1;
+      else {
+        requireWithin(record.value?.byteLength ?? 0, limits.value_bytes, `value bytes at offset ${record.offset}`);
+        const event = observations.parse(record.value);
+        if (event !== null && !observations.add(event, limits.keys_per_block)) throw new ProbeFault('limit', `observation keys in block starting at ${start} would exceed ${limits.keys_per_block}`);
+      }
+      timestampTypes[decoded.timestampType] += 1;
+      processed += 1;
+    },
+    report(stats) {
+      const us = elapsedUs(clock, started);
+      finishBlock();
+      const count = blocks.reduce((sum, block) => sum + block.processed, 0);
+      result.drain = { ...stats, processed: count, processed_stop: range.start + count, elapsed_us: us, offsets_per_second: stats.complete && us > 0 ? (count * 1_000_000) / us : null, blocks };
+    },
+  });
+}
+
+async function planDrain(anchor, offsetAt, result, limits) {
+  const time = Date.parse(anchor);
+  const { plan } = result;
+  const { bounds } = plan;
+  let prior = null;
+  for (const minutes of ARRIVAL_START_MINUTES) {
+    const from = time - minutes * MINUTE_MS;
+    const through = from + ARRIVAL_WINDOW_MIN * MINUTE_MS;
+    const start = await offsetAt(from);
+    const stop = await offsetAt(through);
+    let status = offsetWindowStatus([start, stop], bounds);
+    if (status === 'ready' && prior !== null && start < prior) status = 'invalid_offsets';
+    if (status === 'ready') prior = stop;
+    const offsets = status === 'ready' ? stop - start : null;
+    plan.arrivals.push({ from: iso(from), through: iso(through), start, stop, status, offsets, offsets_per_second: offsets === null ? null : offsets / (ARRIVAL_WINDOW_MIN * 60) });
+  }
+  const bootstrapTime = time - BOOTSTRAP_MS;
+  const offset = await offsetAt(bootstrapTime);
+  const status = offsetWindowStatus([offset], bounds);
+  plan.bootstrap = {
+    timestamp: iso(bootstrapTime),
+    offset,
+    status,
+    retained_prefix_offsets: status === 'ready' ? offset - bounds.earliest : null,
+    backlog_offsets: status === 'ready' ? bounds.head - offset : null,
+  };
+  const recent = plan.arrivals.at(-1);
+  const stop = recent.stop;
+  if (recent.status !== 'ready') plan.range = { start: null, stop, status: recent.status };
+  else if (recent.offsets < limits.offsets) plan.range = { start: null, stop, status: 'short' };
+  else plan.range = { start: stop - limits.offsets, stop, status: 'ready' };
+  const { sha256: _unused, ...fields } = plan;
+  plan.sha256 = sha256(JSON.stringify({ anchor, topic: TOPIC, partition: ASK.partition, psl: result.psl, limits, ...fields }));
+}
+
+export async function measure(anchor, pin, { mode = 'boundary', limits = mode === 'drain' ? DRAIN_LIMITS : LIMITS, clock = () => performance.now(), now = Date.now, connect } = {}) {
+  if (mode !== 'boundary' && mode !== 'drain') throw new ProbeFault('mode', 'expected boundary or drain');
+  const drain = mode === 'drain';
+  for (const [key, max] of Object.entries(drain ? DRAIN_LIMITS : LIMITS)) {
     if (!Number.isSafeInteger(limits[key]) || limits[key] < 1 || limits[key] > max) throw new Error(`invalid probe limit ${key}`);
   }
+  if (drain && limits.offsets !== BLOCKS * limits.offsets_per_block) throw new ProbeFault('limit', `drain requires exactly ${BLOCKS} equal offset blocks`);
   const times = cutTimes(anchor);
+  if (drain && Date.parse(anchor) - BOOTSTRAP_MS < EPOCH_S * 1000) throw new ProbeFault('anchor', 'drain anchor must be at least 20 hours after the DPK1 epoch');
   if (times.at(-1) + WINDOW_MS > now()) throw new ProbeFault('anchor', 'anchor lies later than the measurement clock');
   const { psl, manifest } = pin;
   const started = clock();
   const result = {
-    schema: SCHEMA,
+    schema: drain ? DRAIN_SCHEMA : SCHEMA,
     started_at: iso(now()),
     anchor,
     broker: ZONESTREAM,
@@ -309,8 +438,9 @@ export async function measure(anchor, pin, { limits = LIMITS, clock = () => perf
       run_attempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
     },
     limits,
-    plan: { bounds: null, cuts: [], offsets: null, sha256: null },
-    cuts: [],
+    ...(drain
+      ? { plan: { bounds: null, arrivals: [], bootstrap: null, range: null, sha256: null }, drain: null, head_observations: null }
+      : { plan: { bounds: null, cuts: [], offsets: null, sha256: null }, cuts: [] }),
     totals: {
       batches: 0,
       fetch_requests: 0,
@@ -325,7 +455,7 @@ export async function measure(anchor, pin, { limits = LIMITS, clock = () => perf
       selected: 0,
     },
     error: null,
-    definitions: DEFINITIONS,
+    definitions: drain ? DRAIN_DEFINITIONS : DEFINITIONS,
   };
   const checkClock = () => requireWithin(clock() - started, limits.wall_ms, 'Kafka measurement elapsed ms');
   let connection;
@@ -353,15 +483,30 @@ export async function measure(anchor, pin, { limits = LIMITS, clock = () => perf
     const bounds = { earliest: await offsetAt(EARLIEST), head: await offsetAt(LATEST) };
     result.plan.bounds = bounds;
     if (!isOffset(bounds.earliest) || !isOffset(bounds.head) || bounds.head < bounds.earliest) throw new ProbeFault('bounds', 'invalid earliest/head offsets');
-    for (const cut of times) {
-      const triplet = [];
-      for (const time of [cut - WINDOW_MS, cut, cut + WINDOW_MS]) triplet.push(await offsetAt(time));
-      result.plan.cuts.push(planCut(cut, triplet, bounds, limits.offsets_per_side));
-    }
-    result.plan.offsets = offsetsForPlan(result.plan.cuts, limits.offsets);
-    result.plan.sha256 = sha256(JSON.stringify({ anchor, topic: TOPIC, partition: ASK.partition, psl: result.psl, bounds, cuts: result.plan.cuts }));
-    for (const cut of result.plan.cuts) {
-      if (cut.sides !== null) await readCut(connection, bounds, cut, psl, result, limits, checkClock);
+    if (drain) {
+      result.head_observations = { initial_head_elapsed_us: elapsedUs(clock, started), final: null };
+      await planDrain(anchor, offsetAt, result, limits);
+      if (result.plan.range.status === 'ready') await readDrain(connection, bounds, result.plan.range, psl, result, limits, clock, checkClock);
+      const final = { earliest: await offsetAt(EARLIEST), head: await offsetAt(LATEST), head_elapsed_us: elapsedUs(clock, started) };
+      result.head_observations.final = final;
+      if (!isOffset(final.earliest) || !isOffset(final.head) || final.earliest < bounds.earliest || final.head < bounds.head || final.head < final.earliest) {
+        throw new ProbeFault('bounds', 'invalid or regressed final earliest/head offsets');
+      }
+      const delta = final.head_elapsed_us - result.head_observations.initial_head_elapsed_us;
+      result.head_observations.head_advance_offsets = final.head - bounds.head;
+      result.head_observations.earliest_advance_offsets = final.earliest - bounds.earliest;
+      result.head_observations.offsets_per_second = delta > 0 ? ((final.head - bounds.head) * 1_000_000) / delta : null;
+    } else {
+      for (const cut of times) {
+        const triplet = [];
+        for (const time of [cut - WINDOW_MS, cut, cut + WINDOW_MS]) triplet.push(await offsetAt(time));
+        result.plan.cuts.push(planCut(cut, triplet, bounds, limits.offsets_per_side));
+      }
+      result.plan.offsets = offsetsForPlan(result.plan.cuts, limits.offsets);
+      result.plan.sha256 = sha256(JSON.stringify({ anchor, topic: TOPIC, partition: ASK.partition, psl: result.psl, bounds, cuts: result.plan.cuts }));
+      for (const cut of result.plan.cuts) {
+        if (cut.sides !== null) await readCut(connection, bounds, cut, psl, result, limits, checkClock);
+      }
     }
     checkClock();
   } catch (error) {
@@ -377,11 +522,17 @@ export async function measure(anchor, pin, { limits = LIMITS, clock = () => perf
   result.complete =
     result.error === null &&
     result.plan.sha256 !== null &&
-    result.plan.cuts.length === MINUTES_BEFORE_ANCHOR.length &&
-    result.cuts.length === result.plan.cuts.length &&
-    result.plan.cuts.every((cut) => cut.sides !== null && Object.values(cut.sides).every((side) => side.status === 'ready')) &&
-    result.plan.offsets === limits.offsets &&
     result.totals.selected === limits.offsets &&
-    result.cuts.every((cut) => cut.complete && cut.before.counts.names > 0 && cut.after.counts.names > 0);
+    (drain
+      ? result.drain?.complete === true &&
+        result.drain.processed === limits.offsets &&
+        result.plan.arrivals.every(({ status }) => status === 'ready') &&
+        result.plan.bootstrap.status === 'ready' &&
+        result.head_observations.final !== null
+      : result.plan.cuts.length === MINUTES_BEFORE_ANCHOR.length &&
+        result.cuts.length === result.plan.cuts.length &&
+        result.plan.cuts.every((cut) => cut.sides !== null && Object.values(cut.sides).every((side) => side.status === 'ready')) &&
+        result.plan.offsets === limits.offsets &&
+        result.cuts.every((cut) => cut.complete && cut.before.counts.names > 0 && cut.after.counts.names > 0));
   return { ...result, receipt_sha256: sha256(JSON.stringify(result)) };
 }

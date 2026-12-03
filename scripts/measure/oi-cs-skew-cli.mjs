@@ -5,14 +5,15 @@ import { loadPsl } from '@domains/names';
 import { USER_AGENT } from '../lib/user-agent.mjs';
 import { DEFAULT_URL, MAX_BYTES } from '../ref/fetch-psl.mjs';
 import { isMain, run, UsageError } from './kafka-cli.mjs';
-import { cutTimes, measure, SCHEMA, sha256 } from './oi-cs-skew.mjs';
+import { cutTimes, DRAIN_SCHEMA, measure, SCHEMA, sha256 } from './oi-cs-skew.mjs';
 import { reserveReceipt } from './oi-cs-skew-output.mjs';
 
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const ANN = 'dev.pkgforge.domains.';
-const OPTIONS = Object.fromEntries(['anchor', 'psl-manifest', 'psl-sha256', 'out'].map((key) => [key, { type: 'string' }]));
-const USAGE = 'usage: node scripts/measure/oi-cs-skew-cli.mjs --anchor UTC --psl-manifest sha256:HEX --psl-sha256 HEX --out FILE';
+const REQUIRED = ['anchor', 'psl-manifest', 'psl-sha256', 'out'];
+const OPTIONS = Object.fromEntries([...REQUIRED, 'mode'].map((key) => [key, { type: 'string' }]));
+const USAGE = 'usage: node scripts/measure/oi-cs-skew-cli.mjs --anchor UTC --psl-manifest sha256:HEX --psl-sha256 HEX --out FILE [--mode boundary|drain]';
 
 export async function loadPinnedPsl(reader, manifest, sha) {
   if (!DIGEST.test(manifest) || !HASH.test(sha)) throw new Error('require the full manifest digest and PSL SHA-256');
@@ -49,8 +50,9 @@ function options(argv) {
   let args;
   try {
     const { values, tokens } = parseArgs({ args: argv, options: OPTIONS, tokens: true });
-    if (tokens.length !== Object.keys(OPTIONS).length || new Set(tokens.map((token) => token.name)).size !== tokens.length) throw new Error('one value per input required');
+    if (REQUIRED.some((key) => values[key] === undefined) || new Set(tokens.map((token) => token.name)).size !== tokens.length) throw new Error('one value per input required');
     args = values;
+    if (args.mode !== undefined && args.mode !== 'boundary' && args.mode !== 'drain') throw new Error('mode must be boundary or drain');
     cutTimes(args.anchor);
   } catch (error) {
     throw new UsageError(`${error.message}\n${USAGE}`);
@@ -61,15 +63,16 @@ function options(argv) {
 
 export async function main(argv, { reader, measureProbe = measure, out = console.log } = {}) {
   const args = options(argv);
+  const drain = args.mode === 'drain';
   const receipt = reserveReceipt(args.out);
   let result;
   try {
     try {
       const pin = await loadPinnedPsl(reader ?? ghcrReader({ userAgent: USER_AGENT, timeoutMs: 8000 }), args['psl-manifest'], args['psl-sha256']);
-      result = await measureProbe(args.anchor, pin);
+      result = drain ? await measureProbe(args.anchor, pin, { mode: 'drain' }) : await measureProbe(args.anchor, pin);
     } catch (error) {
       const missing = {
-        schema: SCHEMA,
+        schema: drain ? DRAIN_SCHEMA : SCHEMA,
         anchor: args.anchor,
         psl: { manifest: args['psl-manifest'], sha256: args['psl-sha256'] },
         complete: false,

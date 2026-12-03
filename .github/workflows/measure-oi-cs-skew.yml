@@ -5,6 +5,13 @@ name: Measure certstream window skew
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: 'Sample payload boundaries or measure a contiguous broker read and parse'
+        type: choice
+        default: boundary
+        options:
+          - boundary
+          - drain
       anchor:
         description: 'A recent UTC ten-minute boundary, such as 2026-12-02T09:00:00.000Z'
         required: true
@@ -48,11 +55,12 @@ jobs:
       - name: Measure
         timeout-minutes: 2
         env:
+          SAMPLE_MODE: ${{ inputs.mode || 'boundary' }}
           SAMPLE_ANCHOR: ${{ inputs.anchor }}
           SAMPLE_PSL_MANIFEST: ${{ inputs.psl_manifest }}
           SAMPLE_PSL_SHA256: ${{ inputs.psl_sha256 }}
         run: |
-          node scripts/measure/oi-cs-skew-cli.mjs --anchor "$SAMPLE_ANCHOR" \
+          node scripts/measure/oi-cs-skew-cli.mjs --mode "$SAMPLE_MODE" --anchor "$SAMPLE_ANCHOR" \
             --psl-manifest "$SAMPLE_PSL_MANIFEST" --psl-sha256 "$SAMPLE_PSL_SHA256" \
             --out .tmp/measure/DOM-036/receipt.json
       - name: Upload receipt
