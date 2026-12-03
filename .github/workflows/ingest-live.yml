@@ -132,7 +132,7 @@ jobs:
     # Only main's code ingests: a dispatch on another branch plans nothing, so
     # no job after it runs.
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -222,7 +222,7 @@ jobs:
   ingest:
     needs: plan
     if: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.any == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     # issues: write joins with scripts/track-issue (DOM-034), for the issues
     # anomaly-<source> and visibility-<package>; no step uses it before then.
@@ -327,7 +327,7 @@ jobs:
   push:
     needs: [plan, ingest]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.any == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     concurrency:
       group: root-writer
@@ -527,7 +527,7 @@ jobs:
   # (DOM-023), with this job's token: each such workflow holds its own grants.
   chain:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # The start and the due step take 2 minutes each at most (their
     # timeouts), and the sleep at most interval_min minutes of
     # config/clock.json, 30 at most: 34 minutes, the checkout and the setup.
