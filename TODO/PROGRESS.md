@@ -53,7 +53,7 @@ the only one.
 - Published the November 26 WhoisDS path capture and its payload anchor on `fa95240`. A same-digest hosted resume skipped the source stage and returned the same receipt. Independent anonymous reads verified both manifests, the 588,935 B ZIP and the decoded payload identity (DOM-028). [Capture](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233331044/attempts/1) and [resume](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233486211/attempts/1).
 - Added a digest-pinned WhoisDS attribution inspection. The local fixture exercises a second ZIP wrapper with the same decoded member on an earlier path. The archived capture and anchor establish custody. Publisher evidence tying a list day to the verified payload remains due (DOM-028).
 - Verified the November 26 WhoisDS attribution receipt anonymously with both immutable manifest pins. It reported 70,000 rows and `archive-only` with `source-day-unverified` (DOM-028).
-- Built the manual rolling raw custody path for Cenk's ten-day list and HaGeZi's two closed bands. The local registry fixture verified the exact Git blob, OBS bytes and original receipt through a repeat capture. Hosted custody and unexpired HaGeZi freshness proof remain due (DOM-028).
+- Verified hosted exact raw custody for Cenk's ten-day list and both HaGeZi bands. Anonymous GHCR reads matched all three hosted receipts, and same-pin hosted reruns returned the original receipts. Both HaGeZi bands had already passed publisher expiry. Unexpired freshness and indexed rolling evidence remain due (DOM-028).
 - Built the dormant names-tile diagnostic and replayed three original gzip captures under Chrome v3 list 98.9 in Node and workerd. The source registry records all three operators. Tile coverage and root admission await the cursor, publication and hosted proofs in DOM-037.
 - Verified the dormant tile raw reader against a sealed registry and an ORAS local layout. A local recovery command read both exact OBS partners and emitted a cursor-preserving proposal only when both linked to the verified raw manifest and index (DOM-037).
 - Prepared and checked a correction to the shared CLI parser. DOM-013 records the local tests. Release verification remains due.
@@ -71,7 +71,7 @@ the only one.
 | DOM-029 | Week 45 and Week 47 downstream feed reconciliation, historical range publication, higher-tier checks, and wider exact and hourly feed reconciliation |
 | DOM-023 | the remaining live compaction Prove after the October 26 feed artifact and Week 48 feed verification, and hosted chain matching of isolated dispatches |
 | DOM-027 | exact feed reconciliation for the admitted ISC inputs |
-| DOM-028 | publisher day evidence tied to the exact WhoisDS payload, hosted Cenk and HaGeZi raw custody, and rolling indexed evidence |
+| DOM-028 | publisher day evidence tied to the exact WhoisDS payload, an unexpired HaGeZi release, and rolling indexed evidence |
 | DOM-036 | source-backed event-time ownership or verified late repair, sustained hosted drain, verify and upload costs, recovery, and root and public provenance proof before lane activation |
 | DOM-037 | closed source windows and cursor ownership, partner generation and restart, hosted drain, and root and public proof before lane activation |
 | DOM-042 | the September hosted and anonymous archive proofs, release discovery and guarded root admission |

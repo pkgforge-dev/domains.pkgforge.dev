@@ -1,0 +1,479 @@
+{
+  "checkedAtUtcDate": "2026-12-03",
+  "archives": [
+    {
+      "run": 47053390720,
+      "workflow": {
+        "conclusion": "success",
+        "createdAt": "2026-12-03T06:52:31Z",
+        "event": "workflow_dispatch",
+        "headBranch": "main",
+        "headSha": "6c263134a1246284e600d5e6ef62ac4e125c272c",
+        "updatedAt": "2026-12-03T06:52:56Z",
+        "url": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053390720",
+        "jobUrl": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053390720/job/144070678162",
+        "resultLoggedAt": "2026-12-03T06:52:53.3147243Z"
+      },
+      "verification": {
+        "command": [
+          "node",
+          "scripts/ingest/rolling-nrd-archive.mjs",
+          "verify",
+          "--target",
+          "cenk-10",
+          "--commit",
+          "29f81b43bcc26d472ee1a01b986fa8f883b816d1",
+          "--blob",
+          "082e046ce64485fa16f003975e75f160d2a0ec59",
+          "--bytes",
+          "11324088",
+          "--raw-sha256",
+          "bb4828937bc328c99efdea21069e4d565ba39d5a8d501176490150e03a312661",
+          "--manifest",
+          "sha256:e2d9d27b5152cabfaf8d5bbd136120e5c2b1726a55363c478c6b9bafe6d03cca"
+        ],
+        "node": "26.13.0",
+        "exitCode": 0,
+        "stdoutFileSha256": "18713b72278c6d2477eae677d6cee7587bebce293bdfb1e06320462b47d6d9a0",
+        "hostedReceiptMatch": "byte-for-byte excluding line terminator"
+      },
+      "receipt": {
+        "action": "public-archive-verified",
+        "tag": "raw-cenk-10-29f81b43bcc26d472ee1a01b986fa8f883b816d1-bb4828937bc328c99efdea21069e4d565ba39d5a8d501176490150e03a312661",
+        "manifest": "sha256:e2d9d27b5152cabfaf8d5bbd136120e5c2b1726a55363c478c6b9bafe6d03cca",
+        "capture": {
+          "format": "domains.rolling-nrd-capture.v1",
+          "target": "cenk-10",
+          "source": "cenk-nrd",
+          "repo": "cenk/nrd",
+          "path": "nrd-last-10-days.txt",
+          "window": "last-10-days",
+          "origin": {
+            "url": "https://raw.githubusercontent.com/cenk/nrd/29f81b43bcc26d472ee1a01b986fa8f883b816d1/nrd-last-10-days.txt",
+            "commit": "29f81b43bcc26d472ee1a01b986fa8f883b816d1",
+            "commitAt": "2026-12-02T04:02:34Z",
+            "blob": "082e046ce64485fa16f003975e75f160d2a0ec59"
+          },
+          "raw": {
+            "bytes": 11324088,
+            "sha256": "bb4828937bc328c99efdea21069e4d565ba39d5a8d501176490150e03a312661"
+          },
+          "transport": {
+            "capturedAt": "2026-12-03T06:52:47.846Z",
+            "etag": "\"e2d07e2b7f0939dc4ba5a306713bb49f263dc795149db9a7e19591145b486971\"",
+            "lastModified": null,
+            "httpExpires": "Thu, 03 Dec 2026 06:57:47 GMT"
+          },
+          "publisher": {
+            "publishedAt": "2026-12-02T04:02:02Z",
+            "declaredRows": 699830,
+            "version": null,
+            "lifetimeHours": null,
+            "expiresAt": null,
+            "ageMs": 96645846,
+            "expired": null,
+            "olderThan48Hours": null
+          },
+          "pathCommit": {
+            "ageMs": 96613846,
+            "olderThan48Hours": false
+          }
+        }
+      },
+      "samePinReplay": {
+        "attempt": 2,
+        "conclusion": "success",
+        "event": "workflow_dispatch",
+        "headBranch": "main",
+        "headSha": "6c263134a1246284e600d5e6ef62ac4e125c272c",
+        "status": "completed",
+        "updatedAt": "2026-12-03T07:04:23Z",
+        "url": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053390720/attempts/2",
+        "jobUrl": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053390720/job/144075715435",
+        "stageLoggedAt": "2026-12-03T07:04:14.8681232Z",
+        "newStageCapturedAt": "2026-12-03T07:04:14.866Z",
+        "resultLoggedAt": "2026-12-03T07:04:18.6828854Z",
+        "returnedFirstCapturedAt": "2026-12-03T06:52:47.846Z",
+        "returnedManifest": "sha256:e2d9d27b5152cabfaf8d5bbd136120e5c2b1726a55363c478c6b9bafe6d03cca",
+        "loggedReceiptSha256WithoutLineTerminator": "6a15940036e7872adaafa3985c7aad03329c5d22c10269ba98d400c394adc556",
+        "receiptMatchesAttempt1AndIndependentStdout": true
+      },
+      "attemptLogProof": [
+        {
+          "attempt": 1,
+          "completedAt": "2026-12-03T06:52:55Z",
+          "metadataUrl": "https://api.github.com/repos/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053390720/attempts/1",
+          "ghMetadataStdoutSha256": "a5a62c4b103102c5b63888296aefb91fac1afa559ae9dc285692a2770a51121e",
+          "zipUrl": "https://api.github.com/repos/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053390720/attempts/1/logs",
+          "zipSha256": "e4be4ad7f2a0720aa6289b479c6a07f46574f78ab8a5ad214eaf29fb0edd8a31",
+          "jobLogEntry": "0_ingest.txt",
+          "jobLogSha256": "71bb57b5598ca2d4e32d141bcaea429b2bea782fdfd37e0b68ce64732c2b20ef",
+          "zipResultLoggedAt": "2026-12-03T06:52:53.3147431Z",
+          "zipStageLoggedAt": "2026-12-03T06:52:47.8480693Z",
+          "receiptSha256WithoutLineTerminator": "6a15940036e7872adaafa3985c7aad03329c5d22c10269ba98d400c394adc556"
+        },
+        {
+          "attempt": 2,
+          "completedAt": "2026-12-03T07:04:22Z",
+          "metadataUrl": "https://api.github.com/repos/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053390720/attempts/2",
+          "ghMetadataStdoutSha256": "af785a5bdaf13daffc0dbc5bf94ef0517cfb06ed468c6dc029d1d7f747044a78",
+          "zipUrl": "https://api.github.com/repos/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053390720/attempts/2/logs",
+          "zipSha256": "c59ded580b2989f037980b312a34183f2e50ba95b9eab7df33f35ffb7b928b83",
+          "jobLogEntry": "0_ingest.txt",
+          "jobLogSha256": "077dc8a246bd3eaa8491658a98fa5623c0a9151399b8245483775ed2214f6d91",
+          "zipResultLoggedAt": "2026-12-03T07:04:18.6828983Z",
+          "zipStageLoggedAt": "2026-12-03T07:04:14.8681361Z",
+          "receiptSha256WithoutLineTerminator": "6a15940036e7872adaafa3985c7aad03329c5d22c10269ba98d400c394adc556"
+        }
+      ],
+      "anonymousPostReplayManifestAndReceipt": {
+        "checkedAt": "2026-12-03T08:26:32.075Z",
+        "node": "26.7.0",
+        "manifest": "sha256:e2d9d27b5152cabfaf8d5bbd136120e5c2b1726a55363c478c6b9bafe6d03cca",
+        "manifestBytes": 1107,
+        "raw": {
+          "digest": "sha256:bb4828937bc328c99efdea21069e4d565ba39d5a8d501176490150e03a312661",
+          "bytes": 11324088
+        },
+        "capture": {
+          "digest": "sha256:bc7062aa103fd04b52f48f86fd0581c9e3c76e7d40050ad7943ed3ca3e36be8d",
+          "bytes": 953
+        }
+      }
+    },
+    {
+      "run": 47053831018,
+      "workflow": {
+        "conclusion": "success",
+        "createdAt": "2026-12-03T06:55:55Z",
+        "event": "workflow_dispatch",
+        "headBranch": "main",
+        "headSha": "6c263134a1246284e600d5e6ef62ac4e125c272c",
+        "updatedAt": "2026-12-03T06:56:35Z",
+        "url": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053831018",
+        "jobUrl": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053831018/job/144072151508",
+        "resultLoggedAt": "2026-12-03T06:56:31.5332139Z"
+      },
+      "verification": {
+        "command": [
+          "node",
+          "scripts/ingest/rolling-nrd-archive.mjs",
+          "verify",
+          "--target",
+          "hagezi-7",
+          "--commit",
+          "4f7928803fa2198af612086f99294ddcc887ec37",
+          "--blob",
+          "b9c9d452a8b7d09dd5d040eb97fa35db431fdb3b",
+          "--bytes",
+          "38855186",
+          "--raw-sha256",
+          "1b82d682a04602e8ad62b222f7dfc65577a2f25ffbeb6d6d3ac87b02d6b7fdba",
+          "--manifest",
+          "sha256:412fcc0fbdfd93b4f4a02db2a00cb05214d9ea01ccd75d8b6b8ee9623744f301"
+        ],
+        "node": "26.13.0",
+        "exitCode": 0,
+        "stdoutFileSha256": "b89725c77af03f89e1407c11147f73b611a1002791762fa26a4b22848c831591",
+        "hostedReceiptMatch": "byte-for-byte excluding line terminator"
+      },
+      "receipt": {
+        "action": "public-archive-verified",
+        "tag": "raw-hagezi-7-4f7928803fa2198af612086f99294ddcc887ec37-1b82d682a04602e8ad62b222f7dfc65577a2f25ffbeb6d6d3ac87b02d6b7fdba",
+        "manifest": "sha256:412fcc0fbdfd93b4f4a02db2a00cb05214d9ea01ccd75d8b6b8ee9623744f301",
+        "capture": {
+          "format": "domains.rolling-nrd-capture.v1",
+          "target": "hagezi-7",
+          "source": "hagezi-nrd",
+          "repo": "hagezi/nrd",
+          "path": "domains/nrd7.txt",
+          "window": "days-7-to-1",
+          "origin": {
+            "url": "https://raw.githubusercontent.com/hagezi/nrd/4f7928803fa2198af612086f99294ddcc887ec37/domains/nrd7.txt",
+            "commit": "4f7928803fa2198af612086f99294ddcc887ec37",
+            "commitAt": "2026-12-02T07:15:24Z",
+            "blob": "b9c9d452a8b7d09dd5d040eb97fa35db431fdb3b"
+          },
+          "raw": {
+            "bytes": 38855186,
+            "sha256": "1b82d682a04602e8ad62b222f7dfc65577a2f25ffbeb6d6d3ac87b02d6b7fdba"
+          },
+          "transport": {
+            "capturedAt": "2026-12-03T06:56:14.446Z",
+            "etag": "\"1650cfbb0a0b4d92b88e4744bb32cb1d707c2f777ca132e4994ac6dd0b7c4286\"",
+            "lastModified": null,
+            "httpExpires": "Thu, 03 Dec 2026 07:01:13 GMT"
+          },
+          "publisher": {
+            "publishedAt": "2026-12-02T07:00:00Z",
+            "declaredRows": 2363172,
+            "version": "2026.1202.0700.03",
+            "lifetimeHours": 8,
+            "expiresAt": "2026-12-02T15:00:00Z",
+            "ageMs": 86174446,
+            "expired": true,
+            "olderThan48Hours": false
+          },
+          "pathCommit": {
+            "ageMs": 85250446,
+            "olderThan48Hours": null
+          }
+        }
+      },
+      "samePinReplay": {
+        "attempt": 2,
+        "conclusion": "success",
+        "event": "workflow_dispatch",
+        "headBranch": "main",
+        "headSha": "6c263134a1246284e600d5e6ef62ac4e125c272c",
+        "status": "completed",
+        "updatedAt": "2026-12-03T07:04:54Z",
+        "url": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053831018/attempts/2",
+        "jobUrl": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053831018/job/144075881360",
+        "stageLoggedAt": "2026-12-03T07:04:41.9103199Z",
+        "newStageCapturedAt": "2026-12-03T07:04:41.908Z",
+        "resultLoggedAt": "2026-12-03T07:04:51.2351752Z",
+        "returnedFirstCapturedAt": "2026-12-03T06:56:14.446Z",
+        "returnedManifest": "sha256:412fcc0fbdfd93b4f4a02db2a00cb05214d9ea01ccd75d8b6b8ee9623744f301",
+        "loggedReceiptSha256WithoutLineTerminator": "b89725c77af03f89e1407c11147f73b611a1002791762fa26a4b22848c831591",
+        "receiptMatchesAttempt1AndIndependentStdout": true
+      },
+      "attemptLogProof": [
+        {
+          "attempt": 1,
+          "completedAt": "2026-12-03T06:56:34Z",
+          "metadataUrl": "https://api.github.com/repos/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053831018/attempts/1",
+          "ghMetadataStdoutSha256": "c28d5f1e76f7938688127a4e62ce781fdf50e831ebf524edef129345454a5054",
+          "zipUrl": "https://api.github.com/repos/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053831018/attempts/1/logs",
+          "zipSha256": "cbb3187df495ee44f9321004ca9ac8356fe21c215c47730e4462423682257631",
+          "jobLogEntry": "0_ingest.txt",
+          "jobLogSha256": "986d2b43a35250d038cf076db5aea3dc2e6fdcbede3ac6a53d9e31f16f54dc54",
+          "zipResultLoggedAt": "2026-12-03T06:56:31.5332525Z",
+          "zipStageLoggedAt": "2026-12-03T06:56:14.4484610Z",
+          "receiptSha256WithoutLineTerminator": "b89725c77af03f89e1407c11147f73b611a1002791762fa26a4b22848c831591"
+        },
+        {
+          "attempt": 2,
+          "completedAt": "2026-12-03T07:04:53Z",
+          "metadataUrl": "https://api.github.com/repos/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053831018/attempts/2",
+          "ghMetadataStdoutSha256": "b25b15ac306aa00be9a0b41a57ec1c6e8a0890aad39d35827e19ce4b711b2977",
+          "zipUrl": "https://api.github.com/repos/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053831018/attempts/2/logs",
+          "zipSha256": "bdf443e2e569204894a43a839117ce166bea1a2cf2aaba677517988390fcddb9",
+          "jobLogEntry": "0_ingest.txt",
+          "jobLogSha256": "a5cb3e219c429e568351954d60836ad805ae6f355889c77eea91efe972ec1a54",
+          "zipResultLoggedAt": "2026-12-03T07:04:51.2352004Z",
+          "zipStageLoggedAt": "2026-12-03T07:04:41.9103462Z",
+          "receiptSha256WithoutLineTerminator": "b89725c77af03f89e1407c11147f73b611a1002791762fa26a4b22848c831591"
+        }
+      ],
+      "anonymousPostReplayManifestAndReceipt": {
+        "checkedAt": "2026-12-03T08:26:33.369Z",
+        "node": "26.7.0",
+        "manifest": "sha256:412fcc0fbdfd93b4f4a02db2a00cb05214d9ea01ccd75d8b6b8ee9623744f301",
+        "manifestBytes": 1105,
+        "raw": {
+          "digest": "sha256:1b82d682a04602e8ad62b222f7dfc65577a2f25ffbeb6d6d3ac87b02d6b7fdba",
+          "bytes": 38855186
+        },
+        "capture": {
+          "digest": "sha256:f35e0cdd2ec75835b1d4e9f4ec7f063d38b605cf54418048e00186a5d9efe61f",
+          "bytes": 982
+        }
+      }
+    },
+    {
+      "run": 47053835564,
+      "workflow": {
+        "conclusion": "success",
+        "createdAt": "2026-12-03T06:55:57Z",
+        "event": "workflow_dispatch",
+        "headBranch": "main",
+        "headSha": "6c263134a1246284e600d5e6ef62ac4e125c272c",
+        "updatedAt": "2026-12-03T06:57:14Z",
+        "url": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053835564",
+        "jobUrl": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053835564/job/144072425009",
+        "resultLoggedAt": "2026-12-03T06:57:11.3628156Z"
+      },
+      "verification": {
+        "command": [
+          "node",
+          "scripts/ingest/rolling-nrd-archive.mjs",
+          "verify",
+          "--target",
+          "hagezi-14-8",
+          "--commit",
+          "4f7928803fa2198af612086f99294ddcc887ec37",
+          "--blob",
+          "14c7206a084dc9dfc067eb61dba38358b1c17c86",
+          "--bytes",
+          "46280365",
+          "--raw-sha256",
+          "ae9bf783b97e3780367dce295f9b78359b907a56b433d5c952032b79ad03989a",
+          "--manifest",
+          "sha256:862ae08ebdb0dd1e09e61bef9c956db1550488b3e95ccd10e3c13fc4e84d494d"
+        ],
+        "node": "26.13.0",
+        "exitCode": 0,
+        "stdoutFileSha256": "5f5e18fd5e6bf59b293f3852fc9816b1531aee7ed95ee397e37d070b1b7e799c",
+        "hostedReceiptMatch": "byte-for-byte excluding line terminator"
+      },
+      "receipt": {
+        "action": "public-archive-verified",
+        "tag": "raw-hagezi-14-8-4f7928803fa2198af612086f99294ddcc887ec37-ae9bf783b97e3780367dce295f9b78359b907a56b433d5c952032b79ad03989a",
+        "manifest": "sha256:862ae08ebdb0dd1e09e61bef9c956db1550488b3e95ccd10e3c13fc4e84d494d",
+        "capture": {
+          "format": "domains.rolling-nrd-capture.v1",
+          "target": "hagezi-14-8",
+          "source": "hagezi-nrd",
+          "repo": "hagezi/nrd",
+          "path": "domains/nrd14-8.txt",
+          "window": "days-14-to-8",
+          "origin": {
+            "url": "https://raw.githubusercontent.com/hagezi/nrd/4f7928803fa2198af612086f99294ddcc887ec37/domains/nrd14-8.txt",
+            "commit": "4f7928803fa2198af612086f99294ddcc887ec37",
+            "commitAt": "2026-12-02T07:15:24Z",
+            "blob": "14c7206a084dc9dfc067eb61dba38358b1c17c86"
+          },
+          "raw": {
+            "bytes": 46280365,
+            "sha256": "ae9bf783b97e3780367dce295f9b78359b907a56b433d5c952032b79ad03989a"
+          },
+          "transport": {
+            "capturedAt": "2026-12-03T06:56:54.072Z",
+            "etag": "\"3a4ee334ce8524cd866e137f5de495ec9a2f2c1d084a70fea6fe4cf3dfc36e91\"",
+            "lastModified": null,
+            "httpExpires": "Thu, 03 Dec 2026 07:01:52 GMT"
+          },
+          "publisher": {
+            "publishedAt": "2026-12-02T07:00:00Z",
+            "declaredRows": 2876303,
+            "version": "2026.1202.0700.52",
+            "lifetimeHours": 8,
+            "expiresAt": "2026-12-02T15:00:00Z",
+            "ageMs": 86214072,
+            "expired": true,
+            "olderThan48Hours": false
+          },
+          "pathCommit": {
+            "ageMs": 85290072,
+            "olderThan48Hours": null
+          }
+        }
+      },
+      "samePinReplay": {
+        "attempt": 2,
+        "conclusion": "success",
+        "event": "workflow_dispatch",
+        "headBranch": "main",
+        "headSha": "6c263134a1246284e600d5e6ef62ac4e125c272c",
+        "status": "completed",
+        "updatedAt": "2026-12-03T07:05:29Z",
+        "url": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053835564/attempts/2",
+        "jobUrl": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053835564/job/144076116341",
+        "stageLoggedAt": "2026-12-03T07:05:14.9880696Z",
+        "newStageCapturedAt": "2026-12-03T07:05:14.986Z",
+        "resultLoggedAt": "2026-12-03T07:05:26.1411590Z",
+        "returnedFirstCapturedAt": "2026-12-03T06:56:54.072Z",
+        "returnedManifest": "sha256:862ae08ebdb0dd1e09e61bef9c956db1550488b3e95ccd10e3c13fc4e84d494d",
+        "loggedReceiptSha256WithoutLineTerminator": "5f5e18fd5e6bf59b293f3852fc9816b1531aee7ed95ee397e37d070b1b7e799c",
+        "receiptMatchesAttempt1AndIndependentStdout": true
+      },
+      "attemptLogProof": [
+        {
+          "attempt": 1,
+          "completedAt": "2026-12-03T06:57:14Z",
+          "metadataUrl": "https://api.github.com/repos/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053835564/attempts/1",
+          "ghMetadataStdoutSha256": "cb3bfda34eed776e7861a189801052e1fb22db8b2e868eb229d5c6909d420f05",
+          "zipUrl": "https://api.github.com/repos/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053835564/attempts/1/logs",
+          "zipSha256": "3208c229064a3f347a0639680de117b9dfcbb4d1eb79ef5694f27c1263b4d7d0",
+          "jobLogEntry": "0_ingest.txt",
+          "jobLogSha256": "1f4e849e73836c43ef50ffb3f7c5c7275bfc4702d2af7a66c7e33a6775d15c89",
+          "zipResultLoggedAt": "2026-12-03T06:57:11.3628400Z",
+          "zipStageLoggedAt": "2026-12-03T06:56:54.0746577Z",
+          "receiptSha256WithoutLineTerminator": "5f5e18fd5e6bf59b293f3852fc9816b1531aee7ed95ee397e37d070b1b7e799c"
+        },
+        {
+          "attempt": 2,
+          "completedAt": "2026-12-03T07:05:29Z",
+          "metadataUrl": "https://api.github.com/repos/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053835564/attempts/2",
+          "ghMetadataStdoutSha256": "0490b6cca98b3dd87df096d26c081b4a1acf4dafccb1140c90120128b0bfd364",
+          "zipUrl": "https://api.github.com/repos/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053835564/attempts/2/logs",
+          "zipSha256": "233ca75d31d9af99aba6b1bc19bf019f41a2396d080c639efeca99f39aa26e3a",
+          "jobLogEntry": "0_ingest.txt",
+          "jobLogSha256": "9cf17658454457b6e1342ffbc58f2e02e048a79d046fc456d14f8b54f9f7f6d3",
+          "zipResultLoggedAt": "2026-12-03T07:05:26.1411784Z",
+          "zipStageLoggedAt": "2026-12-03T07:05:14.9881024Z",
+          "receiptSha256WithoutLineTerminator": "5f5e18fd5e6bf59b293f3852fc9816b1531aee7ed95ee397e37d070b1b7e799c"
+        }
+      ],
+      "anonymousPostReplayManifestAndReceipt": {
+        "checkedAt": "2026-12-03T08:26:34.754Z",
+        "node": "26.7.0",
+        "manifest": "sha256:862ae08ebdb0dd1e09e61bef9c956db1550488b3e95ccd10e3c13fc4e84d494d",
+        "manifestBytes": 1108,
+        "raw": {
+          "digest": "sha256:ae9bf783b97e3780367dce295f9b78359b907a56b433d5c952032b79ad03989a",
+          "bytes": 46280365
+        },
+        "capture": {
+          "digest": "sha256:4757f6e4c8327a60a07cb87d67a2dd7ec6960249bea4a9177a8f230fc5175167",
+          "bytes": 992
+        }
+      }
+    }
+  ],
+  "hageziRawBytesRead": 85135551,
+  "deployed": {
+    "healthUrl": "https://domains.pkgforge.dev/healthz",
+    "build": "43280f97307b",
+    "rootUrl": "https://domains.pkgforge.dev/v1/index/latest",
+    "rootManifest": "sha256:5de2bcc614e7583338315311d50fe3eaed78cebdefbeabeeb535387036f9edb9",
+    "rootSeq": 1519,
+    "rootAsOf": "2026-12-03T06:30:00Z",
+    "anonymousRootCheck": {
+      "command": [
+        "node",
+        "scripts/root/show.mjs",
+        "--ref",
+        "sha256:5de2bcc614e7583338315311d50fe3eaed78cebdefbeabeeb535387036f9edb9",
+        "--json"
+      ],
+      "exitCode": 0,
+      "sourcesPresent": [],
+      "captureTagsPresent": [],
+      "captureManifestsPresent": [],
+      "rawDigestsPresent": []
+    }
+  },
+  "afterReplay": {
+    "rootUrl": "https://domains.pkgforge.dev/v1/index/latest",
+    "rootHttpStatus": 200,
+    "rootManifest": "sha256:4a4bc16f8f84380ea1398d4027251cf8a2310c45235e7a644fae27db33c6fd53",
+    "rootSeq": 1520,
+    "rootAsOf": "2026-12-03T07:00:00Z",
+    "anonymousRootCheck": {
+      "command": [
+        "node",
+        "scripts/root/show.mjs",
+        "--ref",
+        "sha256:4a4bc16f8f84380ea1398d4027251cf8a2310c45235e7a644fae27db33c6fd53",
+        "--json"
+      ],
+      "exitCode": 0,
+      "sourcesPresent": [],
+      "captureTagsPresent": [],
+      "captureManifestsPresent": [],
+      "rawDigestsPresent": []
+    }
+  },
+  "replayObservation": "Each job staged fresh transport metadata for the same pinned source bytes and returned the original public receipt and manifest. This matches the existing-artifact return before the publisher call. The hosted logs and deployed public root do not measure registry write traffic.",
+  "anonymousPostReplayScope": "Independently fetched each OBS tag and digest, compared identical manifest bytes and verified the manifest SHA-256, the raw layer descriptor and the SHA-256 and canonical contents of capture.json. The first anonymous verification and the hosted jobs read the full raw payload.",
+  "attemptLogVerification": {
+    "metadataFields": "attempt,conclusion,event,headBranch,headSha,status,updatedAt,url,jobs",
+    "client": "gh run view RUN --attempt ATTEMPT --repo pkgforge-dev/domains.pkgforge.dev --json FIELDS",
+    "logs": "gh api repos/pkgforge-dev/domains.pkgforge.dev/actions/runs/RUN/attempts/ATTEMPT/logs",
+    "stdoutRedirect": "PowerShell 7.6.9 native stdout byte-preserving redirection",
+    "hostedReceiptMatch": "exact UTF-8 JSON bytes with log prefixes and line terminators excluded",
+    "timestamps": "The ZIP job log and the rendered gh run view --log stream may have different subsecond prefixes. Both timestamp representations are retained."
+  }
+}
