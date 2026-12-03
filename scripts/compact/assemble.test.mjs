@@ -10,10 +10,10 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CompactError, codecOf, mergeSpan, packManifest, planFile, writeRange } from '@domains/compact';
+import { CompactError, codecOf, mergeSpan, packManifest, planFile, sortTimeCopy, writeRange } from '@domains/compact';
 import { DirPartsSink, FileSink, fileDigest, filesSource, openCopy } from '@domains/compact/node';
 import { GhcrError, tierTag } from '@domains/ghcr';
-import { FEED_CODEC, IDX_TITLE, MemorySink, NAMES_CODEC, NEW_NAME_CODEC, PackError, PackReader, partsSource, writePack } from '@domains/pack';
+import { FEED_CODEC, IDX_TITLE, MemorySink, mergePacks, NAMES_CODEC, NEW_NAME_CODEC, PackError, PackReader, partsSource, TIME_IDX_TITLE, timePartTitle, writePack } from '@domains/pack';
 import { nodeCompress, writerId } from '@domains/pack/node';
 import { canonical } from '@domains/root';
 import { RateLimitError } from '../ghcr/rate.mjs';
@@ -67,6 +67,42 @@ async function verifyAssembled(out, require, drop = []) {
   const blobs = JSON.parse(readFileSync(join(out, 'blobs.json'), 'utf8'));
   const files = blobs.filter((b) => b.file !== null).map((b) => b.file);
   return call(verify, [...files, '--annotations', annPath, '--require', require]);
+}
+
+async function assertSortedParity(out, inputs, codec) {
+  const opened = [];
+  const sink = new MemorySink();
+  let sorted;
+  try {
+    for (const input of inputs) opened.push(await openCopy(input.dir, 'key', codec));
+    sorted = await sortTimeCopy(
+      mergePacks(
+        opened.map((copy) => copy.reader),
+        codec,
+      ),
+      codec,
+      sink,
+      { compress: nodeCompress, recordsPerBlock: 4, pageEntries: 2 },
+    );
+  } finally {
+    await Promise.all(opened.map((copy) => copy.close()));
+  }
+  const parts = sink.parts();
+  assert.deepEqual(readFileSync(join(out, TIME_IDX_TITLE)), Buffer.from(sorted.idx));
+  const blobs = JSON.parse(readFileSync(join(out, 'blobs.json'), 'utf8'));
+  for (const [i, bytes] of parts.entries()) {
+    const title = timePartTitle(i);
+    const path = join(out, title);
+    assert.deepEqual(readFileSync(path), Buffer.from(bytes));
+    assert.deepEqual(
+      blobs.find((blob) => blob.title === title),
+      { title, file: path, digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`, size: bytes.length },
+    );
+  }
+  assert.equal(
+    readdirSync(out).some((title) => title.startsWith('.time-sort-')),
+    false,
+  );
 }
 
 test('assemble cli: the ranges assemble into the pack one process merges, and the verifier passes it', () =>
@@ -356,7 +392,7 @@ test('assemble cli: a feed week merges its time copy by range when no key is in 
     const merged = await rangedWeek(join(dir, 'm'), 'feed');
     assert.equal(merged.plan.time.mode, 'merge');
     const out = join(dir, 'm-asm');
-    const r = await call(main, assembleArgs(merged, out, ['--inputs', merged.inputsDir]));
+    const r = await call(main, assembleArgs(merged, out, ['--inputs', merged.inputsDir]), { timeSortLimits: { maxRuns: 0 } });
     assert.equal(r.code, EXIT.ok, r.text);
     assert.match(r.text, /^check time: merged, \d+ part\(s\), bound to the key copy$/m);
     assert.match(r.out.at(-1), /^assembled feed:feed-w-2026w43 sha256:[0-9a-f]{64} records \d+ parts \d+ time merged$/);
@@ -366,12 +402,42 @@ test('assemble cli: a feed week merges its time copy by range when no key is in 
     const shared = await rangedWeek(join(dir, 's'), 'feed', { sharedKey: true });
     assert.match(shared.rangeText, /^time sort: a key is in two inputs; assemble\.mjs sorts the time copy$/m);
     const sout = join(dir, 's-asm');
-    const s = await call(main, assembleArgs(shared, sout));
+    const s = await call(main, assembleArgs(shared, sout), { timeSortLimits: { runRows: 7 } });
     assert.equal(s.code, EXIT.ok, s.text);
     assert.match(s.text, /^check time: sorted, 1 part\(s\), bound to the key copy$/m);
     assert.ok(existsSync(join(sout, 'time.part.000')));
     const sv = await verifyAssembled(sout, 'dataset,length,count,sha256,time');
     assert.equal(sv.code, 0, sv.text);
+    await assertSortedParity(sout, shared.inputs, FEED_CODEC);
+  }));
+
+test('assemble cli: sort budgets and an output collision leave no staged files and permit a retry', () =>
+  inTmp(async (dir) => {
+    const week = await rangedWeek(dir, 'feed', { sharedKey: true });
+    const out = join(dir, 'asm');
+    const cases = [
+      [{ runRows: 1, maxRuns: 1 }, /FAIL sort \d+ key rows exceed 1 time sort runs/],
+      [{ runRows: 7, spoolBytes: 32 }, /FAIL sort the time sort's spool would exceed 32 bytes/],
+      [{ runRows: 7, outputBytes: 32 }, /FAIL sort the time sort's output would exceed 32 bytes/],
+    ];
+    for (const [timeSortLimits, message] of cases) {
+      const refused = await call(main, assembleArgs(week, out), { timeSortLimits });
+      assert.equal(refused.code, EXIT.fault, refused.text);
+      assert.match(refused.text, message);
+      assert.deepEqual(readdirSync(out), []);
+    }
+    // The last link collides after all of this run's other links succeeded.
+    const manifest = join(out, 'manifest.json');
+    writeFileSync(manifest, 'existing result');
+    const collision = await call(main, assembleArgs(week, out), { timeSortLimits: { runRows: 7 } });
+    assert.equal(collision.code, EXIT.usage, collision.text);
+    assert.match(collision.text, /EEXIST/);
+    assert.deepEqual(readdirSync(out), ['manifest.json']);
+    assert.equal(readFileSync(manifest, 'utf8'), 'existing result');
+    rmSync(manifest);
+    const retry = await call(main, assembleArgs(week, out), { timeSortLimits: { runRows: 7 } });
+    assert.equal(retry.code, EXIT.ok, retry.text);
+    await assertSortedParity(out, week.inputs, FEED_CODEC);
   }));
 
 test('assemble cli: time parts of another week, whole and of the same count, do not bind to the key copy, exit 1', () =>
@@ -564,12 +630,13 @@ test('assemble cli: a new-name day of hour packs, no key in two of them, sorts i
     for (const n of readdirSync(ranges).filter((x) => /^range\.key\.\d{3}\.json$/.test(x))) assert.equal(JSON.parse(readFileSync(join(ranges, n), 'utf8')).disjoint, true, n);
     writeFileSync(join(dir, 'tags.json'), '[]');
     const out = join(dir, 'asm');
-    const a = await call(main, ['--plan', planPath, '--dir', ranges, '--out', out, '--tags', join(dir, 'tags.json'), '--run', '7', '--inputs', d.inDir]);
+    const a = await call(main, ['--plan', planPath, '--dir', ranges, '--out', out, '--tags', join(dir, 'tags.json'), '--run', '7', '--inputs', d.inDir], { timeSortLimits: { runRows: 7 } });
     assert.equal(a.code, EXIT.ok, a.text);
     assert.match(a.text, /^check time: sorted, 1 part\(s\), bound to the key copy$/m);
     assert.match(a.out.at(-1), /^assembled feed:new-name-d-20261026 sha256:[0-9a-f]{64} records 120 parts \d+ time sorted$/);
     const v = await verifyAssembled(out, 'dataset,length,count,sha256,time');
     assert.equal(v.code, 0, v.text);
+    await assertSortedParity(out, d.inputs, NEW_NAME_CODEC);
   }));
 
 // A copy of the range files in `dir` named `label`, with `fn` planted in it.

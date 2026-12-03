@@ -34,8 +34,8 @@
 //     that drops one input key fails here, FAIL count, exit 1;
 //   - for feed and new-name of tier d to y, the time copy: the ranges' time
 //     parts assembled the same way when the merge moved no row, else sorted
-//     here from the assembled rows (sortTimeCopy) into time.part.NNN of
-//     --out; then held to the key copy (timeBindFault).
+//     here from the assembled rows, with a bounded disk sort, into
+//     time.part.NNN of --out; then held to the key copy (timeBindFault).
 // It writes to --out: idx, time.idx, the sorted time parts, manifest.json
 // (packManifest: held to what the promotion accepts), and blobs.json, every
 // blob the manifest names (title, file, digest, size; the empty config with
@@ -66,23 +66,10 @@
 // error, a defect of this script (its stack goes to stderr).
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { link, mkdtemp, rm, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import {
-  assembleRanges,
-  bindFault,
-  CompactError,
-  checkMerged,
-  codecOf,
-  EMPTY_CONFIG,
-  hashParts,
-  packManifest,
-  rangesOf,
-  sortTimeCopy,
-  tagDecision,
-  timeCodecFor,
-  WORKFLOW_RUN_ID,
-} from '@domains/compact';
+import { assembleRanges, bindFault, CompactError, checkMerged, codecOf, EMPTY_CONFIG, hashParts, packManifest, rangesOf, tagDecision, timeCodecFor, WORKFLOW_RUN_ID } from '@domains/compact';
 import { DirPartsSink, fileDigest, filesSource, readIdxFile, titlesOf } from '@domains/compact/node';
 import { GhcrError, packageOfDataset } from '@domains/ghcr';
 import { DEFAULT_CODEC, IDX_TITLE, PackError, PackReader, TIME_IDX_TITLE } from '@domains/pack';
@@ -91,8 +78,9 @@ import { anonymousReader } from '../ghcr/check-public.mjs';
 import { RateLimitError } from '../ghcr/rate.mjs';
 import { parseArgs } from '../lib/args.mjs';
 import { Fault } from '../root/lib.mjs';
-import { buildTags, checkOutDir, decideRebuild, onOutput, writeOut } from './plan.mjs';
+import { buildTags, checkOutDir, decideRebuild, OUTPUT_CODES, onOutput, writeOut } from './plan.mjs';
 import { jsonFiles, openInputs, readPlan, UsageError } from './range.mjs';
+import { externalTimeSort } from './time-sort.mjs';
 
 export const EXIT = Object.freeze({ ok: 0, fault: 1, usage: 2, internal: 70 });
 const USAGE = 'usage: node scripts/compact/assemble.mjs --plan FILE --dir DIR --out DIR [--tags FILE] [--rebuild] [--run ID] [--psl HEX] [--precision day|second] [--inputs DIR]';
@@ -199,6 +187,37 @@ async function withAssembled(idx, partPaths, codec, fn) {
   }
 }
 
+async function sortedTimeCopy(key, codec, plan, scratch, limits) {
+  const sink = new DirPartsSink(scratch, 'time');
+  let summary;
+  try {
+    summary = await withAssembled(key.summary.idx, key.partPaths, codec, (r) =>
+      externalTimeSort(r.scan(), codec, key.summary.records, scratch, sink, { compress: nodeCompress, recordsPerBlock: plan.records_per_block, pageEntries: plan.page_entries }, limits),
+    );
+  } finally {
+    await sink.close();
+  }
+  const parts = [];
+  for (const file of sink.files) parts.push(await fileDigest(file));
+  return { idxBytes: summary.idx, parts, how: 'sorted' };
+}
+
+// Link on the same volume. A collision preserves the existing file and
+// rolls back the links this call made.
+async function publishSorted(scratch, out, titles) {
+  const linked = [];
+  try {
+    for (const title of titles) {
+      const path = join(out, title);
+      await link(join(scratch, title), path);
+      linked.push(path);
+    }
+  } catch (e) {
+    for (const file of linked.reverse()) await unlink(file);
+    throw e;
+  }
+}
+
 // An error assemble does not know is a defect, exit 70: never 1 or 2.
 export async function main(argv, deps = {}) {
   try {
@@ -209,8 +228,9 @@ export async function main(argv, deps = {}) {
   }
 }
 
-async function assemble(argv, { reader = anonymousReader(), out = console.log, err = console.error, env = process.env, sleep, random }) {
+async function assemble(argv, { reader = anonymousReader(), out = console.log, err = console.error, env = process.env, sleep, random, timeSortLimits }) {
   const deps = { sleep, random, log: (l) => err(`assemble: ${l}`) };
+  let scratch;
   try {
     const args = parse(argv, env);
     checkOutDir(args.out, '--out');
@@ -264,7 +284,8 @@ async function assemble(argv, { reader = anonymousReader(), out = console.log, e
         await opened.close();
       }
     }
-    writeOut(join(args.out, IDX_TITLE), key.summary.idx, 'assemble');
+    const keyIdx = join(args.out, IDX_TITLE);
+    if (existsSync(keyIdx)) throw new UsageError(`${keyIdx} exists: assemble writes into a new directory`);
 
     let time = null;
     const timeCodec = timeCodecFor(plan.dataset, plan.tier);
@@ -274,22 +295,12 @@ async function assemble(argv, { reader = anonymousReader(), out = console.log, e
         if (t.writer !== key.writer) throw new Fault(`the time copy was written by ${t.writer} and the key copy by ${key.writer}`);
         time = { idxBytes: t.summary.idx, parts: t.blobs, files: t.partPaths, how: 'merged' };
       } else {
-        const sink = new DirPartsSink(args.out, 'time');
-        let sorted;
-        try {
-          sorted = await withAssembled(key.summary.idx, key.partPaths, codec, (r) =>
-            sortTimeCopy(r.scan(), codec, sink, { compress: nodeCompress, recordsPerBlock: plan.records_per_block, pageEntries: plan.page_entries }),
-          );
-        } finally {
-          await sink.close();
-        }
-        const parts = [];
-        for (const f of sink.files) parts.push(await fileDigest(f));
-        time = { idxBytes: sorted.idx, parts, files: sink.files, how: 'sorted' };
+        scratch = await mkdtemp(join(args.out, '.time-sort-'));
+        const sorted = await sortedTimeCopy(key, codec, plan, scratch, timeSortLimits);
+        time = { ...sorted, files: sorted.parts.map((_, i) => join(args.out, titlesOf('time').part(i))) };
       }
       const fault = bindFault(key.summary.idx, time.idxBytes, plan.span);
       if (fault !== null) throw new CompactError('time', fault);
-      writeOut(join(args.out, TIME_IDX_TITLE), time.idxBytes, 'assemble');
       out(`check time: ${time.how}, ${time.parts.length} part(s), bound to the key copy`);
     }
 
@@ -308,7 +319,6 @@ async function assemble(argv, { reader = anonymousReader(), out = console.log, e
       idx: { digest: sha(key.summary.idx), size: key.summary.idx.length },
       time: time === null ? null : { idxBytes: time.idxBytes, parts: time.parts, idx: { digest: sha(time.idxBytes), size: time.idxBytes.length } },
     });
-    writeOut(join(args.out, 'manifest.json'), manifest.text, 'assemble');
     const keyTitles = titlesOf('key');
     const timeTitles = titlesOf('time');
     const blobs = [
@@ -322,7 +332,14 @@ async function assemble(argv, { reader = anonymousReader(), out = console.log, e
             { title: TIME_IDX_TITLE, file: join(args.out, TIME_IDX_TITLE), digest: sha(time.idxBytes), size: time.idxBytes.length },
           ]),
     ];
-    writeOut(join(args.out, 'blobs.json'), `${JSON.stringify(blobs)}\n`, 'assemble');
+    const result = scratch ?? args.out;
+    writeOut(join(result, IDX_TITLE), key.summary.idx, 'assemble');
+    if (time !== null) writeOut(join(result, TIME_IDX_TITLE), time.idxBytes, 'assemble');
+    writeOut(join(result, 'blobs.json'), `${JSON.stringify(blobs)}\n`, 'assemble');
+    writeOut(join(result, 'manifest.json'), manifest.text, 'assemble');
+    if (scratch !== undefined) {
+      await publishSorted(scratch, args.out, [IDX_TITLE, TIME_IDX_TITLE, ...time.parts.map((_, i) => timeTitles.part(i)), 'blobs.json', 'manifest.json']);
+    }
     out(`assembled ${pkg}:${decision.tag} ${manifest.digest} records ${key.summary.records} parts ${key.summary.parts.length}${time === null ? '' : ` time ${time.how}`}`);
     return EXIT.ok;
   } catch (e) {
@@ -342,7 +359,13 @@ async function assemble(argv, { reader = anonymousReader(), out = console.log, e
       err(`assemble: ${e.message}`);
       return EXIT.usage;
     }
+    if (OUTPUT_CODES.includes(e?.code) || e?.code === 'ENOSPC') {
+      err(`assemble: ${e.code} ${e.message}`);
+      return EXIT.usage;
+    }
     throw e;
+  } finally {
+    if (scratch !== undefined) await rm(scratch, { recursive: true, force: true });
   }
 }
 
