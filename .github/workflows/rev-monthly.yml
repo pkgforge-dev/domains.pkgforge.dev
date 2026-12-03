@@ -62,7 +62,7 @@ env:
 jobs:
   inspect:
     if: github.ref == 'refs/heads/main' && (inputs.stage == 'probe' || inputs.stage == 'plan')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 345
     permissions:
       contents: read
@@ -112,7 +112,7 @@ jobs:
 
   prepare:
     if: github.ref == 'refs/heads/main' && inputs.stage == 'publish'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 12
     permissions:
       contents: read
@@ -151,7 +151,7 @@ jobs:
   mirror:
     if: github.ref == 'refs/heads/main' && inputs.stage == 'publish'
     needs: prepare
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 360
     permissions:
       contents: read
