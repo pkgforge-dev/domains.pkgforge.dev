@@ -307,3 +307,9 @@ write-once tags under `root-writer`, and promote the related replacements
 and consumed inputs together. Names and ledger coverage require separate
 proof. See
 [DOM-029](../TODO/ingest.md#dom-029--thc-ct-thcs-daily-dumps-and-the-54-day-backfill).
+
+The root promotion input `expected_root` pins the live root for old
+references. A replacement can pin its new manifest with
+`OLD[,OLD...]=PACKAGE:TAG@sha256:HEX64`. The new tag must resolve to
+that digest before its index is read. Tag-only replacements continue
+to use the same input field.

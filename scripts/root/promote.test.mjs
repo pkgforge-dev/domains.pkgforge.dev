@@ -278,6 +278,60 @@ test('promote: a tag that resolves to a different digest refuses before index re
     }
   }));
 
+test('promote: a pinned replacement reads back the exact new manifest', () =>
+  inRegistry(async (reg, tmp) => {
+    reg.seedPsl();
+    const span = { tier: 'd', start: '2026-10-26T00:00:00Z', end: '2026-10-27T00:00:00Z' };
+    const old = await reg.seedPack('names', 'names-d-20261026', span);
+    const first = await promote(reg, tmp, ['--psl', PSL_TAG, '--add', old.ref], { now: '2026-10-29T09:00:00Z' });
+    assert.equal(first.code, EXIT.ok, first.text);
+    const live = rootAt(reg, 'latest');
+    const next = await reg.seedPack('names', 'names-d-20261026-r2', { ...span, records: 4 });
+    const r = await promote(reg, tmp, ['--expect-root', live.digest, '--replace', `${old.ref}=${next.ref}@${next.digest}`], { now: '2026-10-29T09:10:00Z' });
+    assert.equal(r.code, EXIT.ok, r.text);
+    assert.equal(rootAt(reg, 'latest').root.previous, live.digest);
+    assert.deepEqual(
+      rootAt(reg, 'latest').root.datasets.names.map(({ manifest }) => manifest),
+      [next.digest],
+    );
+    assert.match(r.out.at(-1), /read back with no credential$/);
+  }));
+
+test('promote: a moved replacement tag refuses the whole two-target transaction before reading its index', () =>
+  inRegistry(async (reg, tmp) => {
+    reg.seedPsl();
+    const firstSpan = { tier: 'd', start: '2026-10-26T00:00:00Z', end: '2026-10-27T00:00:00Z' };
+    const secondSpan = { tier: 'd', start: firstSpan.end, end: '2026-10-28T00:00:00Z' };
+    const old1 = await reg.seedPack('names', 'names-d-20261026', firstSpan);
+    const old2 = await reg.seedPack('names', 'names-d-20261027', secondSpan);
+    const first = await promote(reg, tmp, ['--psl', PSL_TAG, '--add', old1.ref, '--add', old2.ref], { now: '2026-10-29T09:00:00Z' });
+    assert.equal(first.code, EXIT.ok, first.text);
+    const live = rootAt(reg, 'latest');
+    const valid = await reg.seedPack('names', 'names-d-20261026-r2', { ...firstSpan, records: 4 });
+    const wanted = await reg.seedPack('names', 'names-d-20261027-r2', { ...secondSpan, records: 5 });
+    const moved = await reg.seedPack('names', 'names-d-20261027-r2', { ...secondSpan, records: 6 });
+    const idx = JSON.parse(reg.w.manifests.get(`names:${moved.digest}`)).layers.find(({ annotations }) => annotations[TITLE] === 'idx');
+    const from = reg.w.requests.length;
+    const calls = reg.calls.length;
+    const now = '2026-10-29T09:10:00Z';
+    const r = await promote(reg, tmp, ['--expect-root', live.digest, '--replace', `${old1.ref}=${valid.ref}@${valid.digest}`, '--replace', `${old2.ref}=${wanted.ref}@${wanted.digest}`, '--partial'], {
+      now,
+    });
+    assert.equal(r.code, EXIT.fault, r.text);
+    assert.equal(r.err[0], `promote: ghcr.io/${repoOf('names')}:names-d-20261027-r2 resolved to ${moved.digest}, expected ${wanted.digest}`, r.text);
+    const requests = reg.w.requests.slice(from);
+    assert.ok(requests.some(({ url }) => url.endsWith('/names/manifests/names-d-20261027-r2')));
+    assert.ok(!requests.some(({ url }) => decodeURIComponent(url).includes(`/names/blobs/${idx.digest}`)));
+    assert.deepEqual(
+      verbs(reg)
+        .slice(calls)
+        .filter((verb) => ['push', 'copy', 'tag'].includes(verb)),
+      [],
+    );
+    assert.equal(rootAt(reg, 'latest').digest, live.digest);
+    assert.equal(rootAt(reg, rootTag(now)), null);
+  }));
+
 test("promote: a feed day pack's time copy is read by its time index head and listed as time { idx, parts }; an hour pack without one lists none", () =>
   inRegistry(async (reg, tmp) => {
     reg.seedPsl();
@@ -990,7 +1044,7 @@ test('promote: bad arguments and a missing token are exit 2 before anything is r
   assert.equal(await main(['--fixture', 'nope'], { err: () => undefined, out: () => undefined }), EXIT.usage);
 });
 
-test('promote: additions accept tag-only and exact lowercase SHA-256 words, and replacements only accept tag words', () =>
+test('promote: additions and replacement outputs accept exact lowercase SHA-256 pins', () =>
   inRegistry(async (reg, tmp) => {
     const ref = 'obs:isc-new.20261022.0232f4df0831-d';
     const digest = `sha256:${'a'.repeat(64)}`;
@@ -998,16 +1052,21 @@ test('promote: additions accept tag-only and exact lowercase SHA-256 words, and 
       { ref: 'names:a', expectedDigest: null },
       { ref, expectedDigest: digest },
     ]);
+    assert.deepEqual(parsePromoteArgs(['--replace', `obs:a=${ref}@${digest}`]).replace, [{ old: ['obs:a'], new: ref, expectedDigest: digest }]);
+    assert.deepEqual(parsePromoteArgs(['--replace', `obs:a=${ref}`]).replace, [{ old: ['obs:a'], new: ref }]);
     for (const pin of ['', digest.slice(0, -1), `${digest}a`, `sha256:${'A'.repeat(64)}`, digest.replace('sha256', 'sha512'), `${digest}@${digest}`, `${digest}\n`]) {
-      const r = await promote(reg, tmp, ['--add', `${ref}@${pin}`], { now: '2026-10-29T09:00:00Z' });
-      assert.equal(r.code, EXIT.usage, r.text);
-      assert.match(r.text, /needs a digest pin sha256:<64 lowercase hex digits> after @/);
+      for (const argv of [
+        ['--add', `${ref}@${pin}`],
+        ['--replace', `obs:a=${ref}@${pin}`],
+      ]) {
+        const r = await promote(reg, tmp, argv, { now: '2026-10-29T09:00:00Z' });
+        assert.equal(r.code, EXIT.usage, r.text);
+        assert.match(r.text, /needs a digest pin sha256:<64 lowercase hex digits> after @/);
+      }
     }
-    for (const value of [`${ref}@${digest}=obs:a`, `obs:a=${ref}@${digest}`]) {
-      const r = await promote(reg, tmp, ['--replace', value], { now: '2026-10-29T09:00:00Z' });
-      assert.equal(r.code, EXIT.usage, r.text);
-      assert.match(r.text, /is not PACKAGE:TAG/);
-    }
+    const oldPinned = await promote(reg, tmp, ['--replace', `${ref}@${digest}=obs:a`], { now: '2026-10-29T09:00:00Z' });
+    assert.equal(oldPinned.code, EXIT.usage, oldPinned.text);
+    assert.match(oldPinned.text, /is not PACKAGE:TAG/);
     assert.deepEqual(reg.w.requests, []);
     assert.deepEqual(reg.calls, []);
   }));

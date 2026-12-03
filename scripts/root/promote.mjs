@@ -13,7 +13,8 @@
 //   2. read each --add and each new pack of --replace: its manifest with no
 //      credential and its index head by range, and the head of its time copy's
 //      index too when it carries one (scripts/root/lib.mjs packFacts);
-//      an --add digest pin must match the tag's manifest before an index read;
+//      a digest pin on an addition or replacement output must match the
+//      tag's manifest before an index read;
 //      a re-run (GITHUB_RUN_ATTEMPT above 1) drops every one the live root
 //      already names or supersedes (section 4.7 rule 4);
 //   3. with --partial, keep the additions the live-set rule allows (keepLiveSet
@@ -82,7 +83,7 @@
 // exits 1 with latest as that writer left it and no tag written.
 //
 // Usage:
-//   node scripts/root/promote.mjs [--add PKG:TAG]... [--replace OLD[,OLD...]=NEW]... [--psl psl-SHA12]
+//   node scripts/root/promote.mjs [--add PKG:TAG[@sha256:HEX64]]... [--replace OLD[,OLD...]=NEW[@sha256:HEX64]]... [--psl psl-SHA12]
 //                                 [--gap SOURCE=YYYY-MM-DD]... [--fetched SOURCE=TIME]... [--coverage FILE] [--sources FILE]
 //                                 [--partial]
 //   node scripts/root/promote.mjs --fixture stale
@@ -119,7 +120,7 @@ import { EXIT, Fault, liveRoot, login, missingPacks, packFacts, parsePackRef, Pr
 
 export { EXIT };
 const USAGE =
-  'usage: node scripts/root/promote.mjs [--expect-root sha256:HEX64] [--add PKG:TAG[@sha256:HEX64]]... [--replace OLD[,OLD...]=NEW]... [--psl psl-SHA12] [--gap SOURCE=YYYY-MM-DD]... [--fetched SOURCE=TIME]... [--coverage FILE] [--sources FILE] [--partial] | --fixture NAME';
+  'usage: node scripts/root/promote.mjs [--expect-root sha256:HEX64] [--add PKG:TAG[@sha256:HEX64]]... [--replace OLD[,OLD...]=NEW[@sha256:HEX64]]... [--psl psl-SHA12] [--gap SOURCE=YYYY-MM-DD]... [--fetched SOURCE=TIME]... [--coverage FILE] [--sources FILE] [--partial] | --fixture NAME';
 const REPEATED = new Set(['--add', '--replace', '--gap', '--fetched']);
 const SINGLE = new Set(['--psl', '--coverage', '--sources', '--fixture', '--expect-root']);
 // A flag of no value.
@@ -129,11 +130,11 @@ export const READ_CONCURRENCY = 4;
 const PSL_TITLE = 'public_suffix_list.dat';
 const SHA_ANNOTATION = 'dev.pkgforge.domains.sha256';
 
-function parseAddition(word) {
+function parsePinnedPack(word, flag) {
   const [ref, expectedDigest = null, ...extra] = word.split('@');
   parsePackRef(ref);
   if (expectedDigest !== null && (extra.length > 0 || !DIGEST.test(expectedDigest))) {
-    throw new UsageError(`--add ${JSON.stringify(word)} needs a digest pin sha256:<64 lowercase hex digits> after @`);
+    throw new UsageError(`${flag} ${JSON.stringify(word)} needs a digest pin sha256:<64 lowercase hex digits> after @`);
   }
   return { ref, expectedDigest };
 }
@@ -162,14 +163,15 @@ export function parsePromoteArgs(argv) {
   if (o.fixture !== null && argv.length !== 2) throw new UsageError('--fixture NAME takes no other flag');
   const expectedRoot = o['expect-root'];
   if (expectedRoot !== null && !DIGEST.test(expectedRoot)) throw new UsageError('--expect-root needs sha256:<64 lowercase hex digits>');
-  const add = o.add.map(parseAddition);
+  const add = o.add.map((word) => parsePinnedPack(word, '--add'));
   const replace = o.replace.map((r) => {
     const k = r.lastIndexOf('=');
     const old = k > 0 ? r.slice(0, k).split(',') : [];
     const to = k > 0 ? r.slice(k + 1) : '';
     if (old.length === 0 || to === '') throw new UsageError(`--replace ${JSON.stringify(r)} is not OLD[,OLD...]=NEW`);
-    for (const ref of [...old, to]) parsePackRef(ref);
-    return { old, new: to };
+    for (const ref of old) parsePackRef(ref);
+    const { ref, expectedDigest } = parsePinnedPack(to, '--replace output');
+    return { old, new: ref, ...(expectedDigest === null ? {} : { expectedDigest }) };
   });
   const gaps = {};
   for (const g of o.gap) {
@@ -387,7 +389,7 @@ async function promoteIn(plan, deps) {
     const psl = plan.psl !== null ? await pinnedPsl(reader, plan.psl, deps) : (live?.root.psl ?? null);
     if (psl === null) throw new UsageError('the first root needs --psl psl-<sha12>, the list the ref package pins');
     let add = await mapPool(plan.add, READ_CONCURRENCY, ({ ref, expectedDigest }) => packFacts(reader, ref, deps, expectedDigest));
-    const news = await mapPool(plan.replace, READ_CONCURRENCY, (r) => packFacts(reader, r.new, deps));
+    const news = await mapPool(plan.replace, READ_CONCURRENCY, (r) => packFacts(reader, r.new, deps, r.expectedDigest));
     // An old pack is named by its repository and tag in the live root; one the
     // live root does not hold stays as its ref, and buildRoot refuses it.
     const liveDigest = (ref) => {

@@ -67,7 +67,7 @@ on:
         required: false
         default: ""
       replace:
-        description: The replacements, OLD[,OLD...]=NEW separated by spaces or newlines, each a PACKAGE:TAG
+        description: The replacements, OLD[,OLD...]=NEW separated by spaces or newlines, with a PACKAGE:TAG for each old pack and an optional @sha256:<64 lowercase hex digits> on NEW
         type: string
         required: false
         default: ""
@@ -104,7 +104,7 @@ on:
         required: false
         default: ""
       replace:
-        description: The replacements, OLD[,OLD...]=NEW separated by spaces or newlines, each a PACKAGE:TAG
+        description: The replacements, OLD[,OLD...]=NEW separated by spaces or newlines, with a PACKAGE:TAG for each old pack and an optional @sha256:<64 lowercase hex digits> on NEW
         type: string
         required: false
         default: ""
