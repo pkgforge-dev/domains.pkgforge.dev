@@ -73,7 +73,8 @@ record guard refuses an order that lists an entry before an open dependency.
    the largest and seeds the ledger's horizon of 2026-09-01. ISC stages dated
    segments, including the verified July 18 empty receipt, before digest-pinned
    promotion and cursor adoption. The ordinary
-   lane follows that verified handoff (DOM-027). The Worker
+   lane follows that verified handoff (DOM-027). WhoisDS needs source-day
+   evidence tied to its archived bytes before indexing (DOM-028). The Worker
    (DOM-030), `/v1/new` (DOM-032) and the dossier (DOM-033) give an operator
    checkpoint: queries for `.com.np`, `.com` and `co.uk` over windows of 1 h to
    7 d. The R2 cache (DOM-031) is an optimisation and does not block the

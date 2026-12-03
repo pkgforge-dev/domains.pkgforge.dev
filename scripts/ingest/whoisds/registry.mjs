@@ -156,7 +156,7 @@ async function readAnchor(payloadSha256, deps, options, knownCapture = null) {
   const expected = payloadBinding(proof);
   if (!bytes.equals(encode(expected))) throw fail('the payload anchor does not match the verified contents of its pinned ZIP');
   checkAnnotations(manifest, anchorPlan(expected));
-  return { tag, digest: manifest.digest, firstCapture: proof.digest };
+  return { tag, digest: manifest.digest, firstCapture: proof };
 }
 
 async function publishPlan(plan, dir, files, deps) {
@@ -222,7 +222,7 @@ function receipt(proof, anchor) {
     payloadSha256: capture.payload.sha256,
     payloadTag: anchor.tag,
     payloadManifest: anchor.digest,
-    firstCaptureManifest: anchor.firstCapture,
+    firstCaptureManifest: anchor.firstCapture.digest,
   };
 }
 
@@ -243,8 +243,29 @@ export async function resume(day, zipSha256, deps) {
   return finish(await readCapture(day, zipSha256, deps), deps);
 }
 
+async function readArchive(day, zipSha256, deps, { captureManifest = null, payloadManifest = null } = {}) {
+  const proof = await readCapture(day, zipSha256, deps, { expected: captureManifest });
+  const anchor = await readAnchor(proof.capture.payload.sha256, deps, { expected: payloadManifest }, proof);
+  return { proof, anchor };
+}
+
 export async function verify(day, zipSha256, deps) {
-  const proof = await readCapture(day, zipSha256, deps);
-  const anchor = await readAnchor(proof.capture.payload.sha256, deps, {}, proof);
+  const { proof, anchor } = await readArchive(day, zipSha256, deps);
   return receipt(proof, anchor);
+}
+
+export async function inspectAttribution(day, zipSha256, { captureManifest, payloadManifest }, deps) {
+  if (typeof captureManifest !== 'string' || !SHA.test(captureManifest) || typeof payloadManifest !== 'string' || !SHA.test(payloadManifest)) {
+    throw fail('attribution inspection needs both full sha256: manifest digests');
+  }
+  const { proof, anchor } = await readArchive(day, zipSha256, deps, { captureManifest, payloadManifest });
+  const { pathDay, capturedAt } = anchor.firstCapture.capture;
+  return {
+    format: 'domains.whoisds-attribution-input.v1',
+    action: 'archive-only',
+    reason: 'source-day-unverified',
+    archive: receipt(proof, anchor),
+    capture: proof.capture,
+    anchorCapture: { pathDay, capturedAt },
+  };
 }

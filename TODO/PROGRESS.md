@@ -49,6 +49,7 @@ the only one.
 - Replayed the 116-offset certstream boundary in the ordinary runner. Two fixture runs kept the same cursor and wrote no raw object, pack or proposal. The dormant adapter now reports cut bounds for the offsets it verified, with decode budgets and checks on each batch's offsets. Live event-time ownership remains due (DOM-036).
 - Verified the read-only hosted certstream drain. It parsed 150,000 contiguous offsets at 8,408 offsets/s and recorded the separate broker index rates and 20-hour bootstrap offset margin. The probe supplies one read rate and retention snapshot. Sustained capacity and the full lane proof remain due (DOM-036). [Drain run](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47011487120/attempts/1)
 - Published the November 26 WhoisDS path capture and its payload anchor on `fa95240`. A same-digest hosted resume skipped the source stage and returned the same receipt. Independent anonymous reads verified both manifests, the 588,935 B ZIP and the decoded payload identity (DOM-028). [Capture](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233331044/attempts/1) and [resume](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46233486211/attempts/1).
+- Added a digest-pinned WhoisDS attribution inspection. The local fixture exercises a second ZIP wrapper with the same decoded member on an earlier path. The archived capture and anchor establish custody. Publisher evidence tying a list day to the verified payload remains due (DOM-028).
 - Built the dormant names-tile diagnostic and replayed three original gzip captures under Chrome v3 list 98.9 in Node and workerd. The source registry records all three operators. Tile coverage and root admission await the cursor, publication and hosted proofs in DOM-037.
 - Verified the dormant tile raw reader against a sealed registry and an ORAS local layout. A local recovery command read both exact OBS partners and emitted a cursor-preserving proposal only when both linked to the verified raw manifest and index (DOM-037).
 - Prepared and checked a correction to the shared CLI parser. DOM-013 records the local tests. Release verification remains due.
@@ -65,7 +66,7 @@ the only one.
 | DOM-029 | Week 47 later feed reconciliation, historical range publication, higher-tier checks, and wider exact and hourly feed reconciliation |
 | DOM-023 | the remaining live compaction Prove after the verified October 26 original and revised feed artifacts, and hosted chain matching of isolated dispatches |
 | DOM-027 | exact feed reconciliation for the admitted ISC inputs |
-| DOM-028 | indexed WhoisDS day attribution and the Cenk and Hagezi rolling-source evidence |
+| DOM-028 | public attribution receipt readback, publisher day evidence tied to the exact WhoisDS payload, and the Cenk and Hagezi rolling-source evidence |
 | DOM-036 | source-backed event-time ownership or verified late repair, sustained hosted drain, verify and upload costs, recovery, and root and public provenance proof before lane activation |
 | DOM-037 | closed source windows and cursor ownership, partner generation and restart, hosted drain, and root and public proof before lane activation |
 | DOM-042 | hosted prefix, full plan and GHCR proof, anonymous archive reconstruction, release discovery and guarded root admission |

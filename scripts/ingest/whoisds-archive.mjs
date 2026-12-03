@@ -5,11 +5,17 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { GhcrError, WORKFLOW_RUN_ID } from '@domains/ghcr';
 import { anonymousReader } from '../ghcr/check-public.mjs';
-import { ArchiveError, HEX, pathDay, stage } from './whoisds/model.mjs';
-import { publish, resume, verify } from './whoisds/registry.mjs';
+import { ArchiveError, HEX, SHA, pathDay, stage } from './whoisds/model.mjs';
+import { inspectAttribution, publish, resume, verify } from './whoisds/registry.mjs';
 
 export const EXIT = Object.freeze({ ok: 0, fault: 1, usage: 2, private: 4 });
-const MODES = Object.freeze({ stage: ['day', 'out'], publish: ['day', 'stage'], resume: ['day', 'zip-sha256'], verify: ['day', 'zip-sha256'] });
+const MODES = Object.freeze({
+  stage: ['day', 'out'],
+  publish: ['day', 'stage'],
+  resume: ['day', 'zip-sha256'],
+  verify: ['day', 'zip-sha256'],
+  'inspect-attribution': ['day', 'zip-sha256', 'capture-manifest', 'payload-manifest'],
+});
 const OPTIONS = Object.fromEntries([...new Set(Object.values(MODES).flat())].map((key) => [key, { type: 'string' }]));
 
 function parse(argv) {
@@ -17,11 +23,14 @@ function parse(argv) {
   const [mode] = args.positionals;
   const used = args.tokens.filter((token) => token.kind === 'option').map((token) => token.name);
   if (args.positionals.length !== 1 || !Object.hasOwn(MODES, mode) || used.length !== MODES[mode].length || MODES[mode].some((key) => !used.includes(key))) {
-    throw new ArchiveError('use stage --day --out, publish --day --stage, resume --day --zip-sha256, or verify --day --zip-sha256');
+    throw new ArchiveError('use stage --day --out, publish --day --stage, resume or verify --day --zip-sha256, or inspect-attribution --day --zip-sha256 --capture-manifest --payload-manifest');
   }
   const values = args.values;
   pathDay(values.day);
-  if (MODES[mode].includes('zip-sha256') && !HEX.test(values['zip-sha256'])) throw new ArchiveError('resume and verify need the ZIP SHA-256 in full lowercase hex');
+  if (MODES[mode].includes('zip-sha256') && !HEX.test(values['zip-sha256'])) throw new ArchiveError('the ZIP SHA-256 must be in full lowercase hex');
+  if (mode === 'inspect-attribution' && (!SHA.test(values['capture-manifest']) || !SHA.test(values['payload-manifest']))) {
+    throw new ArchiveError('attribution inspection needs both full sha256: manifest digests');
+  }
   return { mode, ...values };
 }
 
@@ -41,9 +50,13 @@ export async function main(argv, deps = {}) {
       return EXIT.ok;
     }
 
-    if (args.mode === 'verify') {
+    if (args.mode === 'verify' || args.mode === 'inspect-attribution') {
       const reader = deps.reader ?? anonymousReader();
-      const result = await verify(args.day, args['zip-sha256'], { ...deps, reader, log: () => {} });
+      const read = { ...deps, reader, log: () => {} };
+      const result =
+        args.mode === 'verify'
+          ? await verify(args.day, args['zip-sha256'], read)
+          : await inspectAttribution(args.day, args['zip-sha256'], { captureManifest: args['capture-manifest'], payloadManifest: args['payload-manifest'] }, read);
       out(JSON.stringify(result));
       return EXIT.ok;
     }

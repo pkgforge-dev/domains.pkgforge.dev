@@ -188,6 +188,76 @@ test('actual recorded ZIPs keep the first verified capture at one payload identi
     );
   }));
 
+test('attribution inspection requires both pins and keeps a reused payload archive-only on either path', () =>
+  inRegistry(async (reg, tmp) => {
+    const original = await stage(tmp, D26, zip26);
+    const earlier = await stage(tmp, D25, safeWrap(zip26), { at: LATER });
+    const first = await publish(reg, D26, original.dir);
+    const second = await publish(reg, D25, earlier.dir);
+    assert.equal(first.code, EXIT.ok, first.text);
+    assert.equal(second.code, EXIT.ok, second.text);
+    const [anchor] = summary(first);
+    const [alternate] = summary(second);
+    assert.notEqual(alternate.rawSha256, anchor.rawSha256);
+    assert.equal(alternate.payloadSha256, payload26);
+    assert.equal(alternate.payloadManifest, anchor.payloadManifest);
+    assert.equal(alternate.firstCaptureManifest, anchor.captureManifest);
+
+    const args = (row, capture = row.captureManifest, payload = row.payloadManifest) => [
+      'inspect-attribution',
+      '--day',
+      row.pathDay,
+      '--zip-sha256',
+      row.rawSha256,
+      '--capture-manifest',
+      capture,
+      '--payload-manifest',
+      payload,
+    ];
+    const check = (argv, env) => call(main, argv, { reg, env, extra: { fetch: forbidden, oras: forbidden } });
+    reg.calls.length = 0;
+    for (const [row, staged, capturedAt, civilStamp] of [
+      [anchor, original, NOW, '2026-11-26T19:11:52'],
+      [alternate, earlier, '2026-11-29T01:10:05.000Z', '2026-11-26T08:22:04'],
+    ]) {
+      const result = await check(args(row), {});
+      assert.equal(result.code, EXIT.ok, result.text);
+      const [input] = summary(result);
+      assert.deepEqual(input, {
+        format: 'domains.whoisds-attribution-input.v1',
+        action: 'archive-only',
+        reason: 'source-day-unverified',
+        archive: row,
+        capture: JSON.parse(await readFile(join(staged.dir, CAPTURE_TITLE), 'utf8')),
+        anchorCapture: { pathDay: D26, capturedAt: NOW },
+      });
+      assert.equal(input.capture.pathDay, row.pathDay);
+      assert.equal(input.capture.capturedAt, capturedAt);
+      assert.equal(input.capture.payload.civilStamp, civilStamp);
+      assert.equal(input.capture.payload.sha256, payload26);
+      assert.deepEqual(input.capture.sample, { cap: 70_000, rows: 70_000 });
+      assert.equal('claimedDay' in input.capture, false);
+    }
+
+    for (const argv of [args(alternate, anchor.captureManifest), args(alternate, alternate.captureManifest, anchor.captureManifest)]) {
+      const refused = await check(argv);
+      assert.equal(refused.code, EXIT.fault, refused.text);
+      assert.match(refused.text, /does not bind its expected manifest digest/);
+      assert.deepEqual(refused.out, []);
+    }
+    for (const argv of [args(alternate).slice(0, -2), args(alternate, alternate.captureManifest.slice(0, 19)), [...args(alternate), '--claimed-day', D25]]) {
+      const refused = await check(argv);
+      assert.equal(refused.code, EXIT.usage, refused.text);
+      assert.deepEqual(refused.out, []);
+    }
+
+    reg.w.manifests.delete(`obs:${anchor.payloadManifest}`);
+    const missing = await check(args(alternate));
+    assert.equal(missing.code, EXIT.private, missing.text);
+    assert.deepEqual(missing.out, []);
+    assert.deepEqual(reg.calls, []);
+  }));
+
 test('pending and out-of-profile responses cannot publish and stage rejects unexpected files or metadata', () =>
   inRegistry(async (reg, tmp) => {
     for (const [tag, data] of [
