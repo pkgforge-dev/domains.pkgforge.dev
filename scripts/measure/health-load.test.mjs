@@ -115,15 +115,60 @@ test('health load: one measured HTTP 429 fails and stops the run, even with a ch
   assert.ok(s.requests.length < 15);
 });
 
-test('health load: the target rate makes 100 launches without exceeding the rolling cap', async (t) => {
-  const s = await stand(t, () => ({}));
-  const result = await run('--url', s.url, '--rps', '100', '--seconds', '1');
-  assert.equal(result.code, 0, result.stderr + result.stdout);
-  const report = JSON.parse(result.stdout);
-  assert.equal(report.load.requests, 100);
+async function runAtTargetRate(t, seconds, secondSlotDelay) {
+  let now = 0;
+  const secondSlot = 1010; // The one-second warm-up gap plus the first 10 ms interval.
+  function advance(ms) {
+    const before = now;
+    now += ms;
+    if (before < secondSlot && now >= secondSlot) now += secondSlotDelay;
+  }
+  const clock = { now: () => now, delay: advance, nextTurn: () => advance(1) };
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async () => {
+    requests.push(now);
+    return new Response(JSON.stringify(HEALTH), { headers: HEADERS });
+  });
+  let stdout = '';
+  const code = await main(['--url', 'http://127.0.0.1:3000/healthz', '--rps', '100', '--seconds', String(seconds)], {
+    clock,
+    stdout: {
+      write: (value) => {
+        stdout += value;
+      },
+    },
+  });
+  assert.deepEqual(requests.slice(0, 5), [0, 0, 0, 0, 0]);
+  return { code, report: JSON.parse(stdout), launches: requests.slice(5) };
+}
+
+test('health load: the target rate stays at 100 per rolling second after an in-slot delay', async (t) => {
+  const { code, report, launches } = await runAtTargetRate(t, 2, 4);
+  assert.equal(code, 0);
+  assert.equal(report.verdict, 'PASS');
+  assert.equal(report.scheduled, 200);
+  assert.equal(report.load.healthy, 200);
+  assert.equal(launches.length, 200);
+  assert.deepEqual(launches.slice(0, 3), [1000, 1014, 1020]);
+  assert.deepEqual(launches.slice(100, 103), [2000, 2014, 2020]);
+  assert.ok(launches.slice(100).every((at, i) => at - launches[i] >= 1000));
   assert.equal(report.peak_rolling_launches, 100);
-  assert.ok(report.launch_span_ms >= 980);
+  assert.equal(report.launch_span_ms, 1990);
   assert.deepEqual(report.skipped, { late: 0, pacing: 0, in_flight_cap: 0 });
+});
+
+test('health load: a missed slot expires without catch-up and fails the otherwise healthy run', async (t) => {
+  const { code, report, launches } = await runAtTargetRate(t, 1, 15);
+  assert.equal(code, 1);
+  assert.equal(report.verdict, 'FAIL');
+  assert.equal(report.scheduled, 100);
+  assert.equal(report.load.healthy, 99);
+  assert.equal(report.http_429, 0);
+  assert.equal(report.stopped, null);
+  assert.equal(launches.length, 99);
+  assert.deepEqual(launches.slice(0, 4), [1000, 1025, 1030, 1040]);
+  assert.equal(report.peak_rolling_launches, 99);
+  assert.deepEqual(report.skipped, { late: 1, pacing: 0, in_flight_cap: 0 });
 });
 
 test('health load: HTTP 429 stops launches before slow body cleanup', async (t) => {

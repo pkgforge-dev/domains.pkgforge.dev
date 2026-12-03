@@ -14,6 +14,7 @@ const MAX_IN_FLIGHT = 64;
 const BODY_BYTES = 4096;
 const TIMEOUT_MS = 5000;
 const TIMER_SLACK_MS = process.platform === 'win32' ? 20 : 2;
+const pacingClock = { now: () => performance.now(), delay, nextTurn };
 const ROOT_TIERS = ['cache', 'ghcr', 'r2'];
 const CACHE_STATES = ['hit', 'ghcr', 'mixed', 'r2'];
 const options = { url: { type: 'string' }, rps: { type: 'string' }, seconds: { type: 'string' }, out: { type: 'string' } };
@@ -102,13 +103,13 @@ async function getHealth(url, lag, onFailure) {
 // Start at most once per slot, with at least half a slot between launches
 // and no more than rps launches per rolling second. Missed slots expire.
 // Near a deadline, yield through I/O instead of waiting a coarse timer tick.
-async function load({ url, rps, seconds }) {
-  await delay(1000); // Keep serial warm-up requests outside the first rolling second.
+async function load({ url, rps, seconds }, clock) {
+  await clock.delay(1000); // Keep serial warm-up requests outside the first rolling second.
   const pending = [];
   const launches = [];
   const interval = 1000 / rps;
   const startedAt = new Date().toISOString();
-  const first = performance.now();
+  const first = clock.now();
   let inFlight = 0;
   let stopped = null;
   let firstInWindow = 0;
@@ -128,12 +129,12 @@ async function load({ url, rps, seconds }) {
       skipped.pacing += 1;
       continue;
     }
-    let now = performance.now();
+    let now = clock.now();
     while (now < eligible && stopped === null) {
       const wait = eligible - now;
-      if (wait > TIMER_SLACK_MS) await delay(wait - TIMER_SLACK_MS);
-      else await nextTurn();
-      now = performance.now();
+      if (wait > TIMER_SLACK_MS) await clock.delay(wait - TIMER_SLACK_MS);
+      else await clock.nextTurn();
+      now = clock.now();
     }
     if (stopped !== null) break;
     if (now >= deadline) {
@@ -158,7 +159,7 @@ async function load({ url, rps, seconds }) {
   const records = await Promise.all(pending);
   return {
     started_at: startedAt,
-    elapsed_ms: Math.round(performance.now() - first),
+    elapsed_ms: Math.round(clock.now() - first),
     launch_span_ms: launches.length === 0 ? null : Math.round(launches.at(-1) - launches[0]),
     peak_rolling_launches: peakRollingLaunches,
     stopped,
@@ -187,7 +188,7 @@ function summary(records) {
   };
 }
 
-export async function main(args, { stdout = process.stdout, stderr = process.stderr } = {}) {
+export async function main(args, { stdout = process.stdout, stderr = process.stderr, clock = pacingClock } = {}) {
   let flags;
   try {
     flags = parseFlags(args);
@@ -203,7 +204,7 @@ export async function main(args, { stdout = process.stdout, stderr = process.std
   }
   const ready = warmup.length === PREFILL && warmup.every((record) => record.error === null);
   const { records, ...timing } = ready
-    ? await load(flags)
+    ? await load(flags, clock)
     : { records: [], started_at: null, elapsed_ms: 0, launch_span_ms: null, peak_rolling_launches: 0, stopped: 'warmup', skipped: { late: 0, pacing: 0, in_flight_cap: 0 } };
   const scheduled = flags.rps * flags.seconds;
   const measured = summary(records);
