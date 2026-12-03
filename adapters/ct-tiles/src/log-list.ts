@@ -20,6 +20,7 @@ interface Log {
   readonly id: string;
   readonly source: TileSource;
   readonly monitoringUrl: string;
+  readonly checkpointKey?: Readonly<{ submissionUrl: string; spki: string }>;
 }
 
 export interface LogList {
@@ -79,7 +80,8 @@ export function verifyLogList(bytes: Uint8Array, expectedSha256: string): LogLis
       endpoints.add(url);
       // Chrome's temporal_interval describes certificate expiry. Names tiles
       // carry the log event time and the two intervals have different uses.
-      logs.set(log.log_id, Object.freeze({ id: log.log_id, source: policy.source, monitoringUrl: url }));
+      const checkpointKey = typeof log.submission_url === "string" && typeof log.key === "string" ? Object.freeze({ submissionUrl: log.submission_url, spki: log.key }) : undefined;
+      logs.set(log.log_id, Object.freeze({ id: log.log_id, source: policy.source, monitoringUrl: url, ...(checkpointKey === undefined ? {} : { checkpointKey }) }));
     }
   }
   return Object.freeze({

@@ -3,6 +3,7 @@ import type { Psl } from "@domains/names";
 import type { LogList } from "./log-list.ts";
 import { readNamesTile, TILE_WIDTH, type WireReply } from "./names-tile.ts";
 
+export { type SignedCheckpoint, verifyCheckpoint } from "./checkpoint.ts";
 export { LOG_LIST_MAX_BYTES, SOURCE_BITS, verifyLogList } from "./log-list.ts";
 export { NamesTileError } from "./names-tile.ts";
 

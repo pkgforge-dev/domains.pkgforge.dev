@@ -91,6 +91,7 @@ record guard refuses an order that lists an entry before an open dependency.
    (DOM-040) read. Name-level newness (DOM-041) comes last because it is
    censored for about 200 days.
    Recovery requires the raw tile identity and both verified segment partners.
+   Source windows depend on authenticated tree heads and consistency between them.
 6. **THC's monthly database and the reverse routes (DOM-042 to DOM-046).** The
    mirror (DOM-042) and the packs (DOM-043) precede the routes (DOM-044).
    Both mirror passes and the dispatch workflow have local coverage. Hosted
