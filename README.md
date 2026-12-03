@@ -47,7 +47,7 @@ progress is tracked in [TODO/PROGRESS.md](TODO/PROGRESS.md).
   `docs/sources.md` catalogues them.
 - **GHCR holds the data**, the way `pkgforge-dev/mirror-archlinux` does it:
   workflows push with their own `GITHUB_TOKEN`, and the raw feeds are kept
-  always. The design reserves up to 5 GB for the planned R2 cache.
+  always. The deployed Worker has a private R2 cache with a 5 GB limit.
 - **No machine of its own.** There is no VPS ingesting hundreds of GB a day. One
   is added only if ever needed, or when a core source shuts down.
 - **No token.** CI holds no Cloudflare credential, and the Worker is deployed
@@ -56,8 +56,8 @@ progress is tracked in [TODO/PROGRESS.md](TODO/PROGRESS.md).
 ## What it does not do
 
 - It never gates a caller: no client API keys, accounts or rate limits.
-- It never calls THC's live API to answer a caller. Reverse IP and CNAME come
-  from THC's data mirrored into GHCR.
+- The reverse IP and CNAME design uses mirrored data in GHCR. The Worker
+  never calls THC's live API to answer a caller.
 - It never deletes from GHCR.
 
 State and the work order are in `TODO/PROGRESS.md`; every resource is in

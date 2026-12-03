@@ -11,8 +11,10 @@ This file never asks a ruled question again.
 
 ## 1. What it is
 
-`domains.pkgforge.dev` publishes certificate transparency (CT) names, newly seen domains and
-newly registered domains. It also serves reverse IP lookups from a mirror of THC's database.
+The design covers certificate transparency (CT) names, newly seen and newly registered
+domains, and reverse IP lookups from a mirror of THC's database. The deployed Worker
+serves public service and index metadata. [Implementation status](../TODO/PROGRESS.md)
+
 The repository is `pkgforge-dev/domains.pkgforge.dev`. It is public and licensed 0BSD.
 Every output is 0BSD. Domain names are public data.
 
