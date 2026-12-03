@@ -23,7 +23,7 @@ import { encodeFacts, FACTS_MAX_BYTES, parseFacts } from '@domains/adapter';
 import { buildDay, CompactError } from '@domains/compact';
 import { filesSource } from '@domains/compact/node';
 import { FeedError } from '@domains/feed';
-import { GhcrError, LayoutError } from '@domains/ghcr';
+import { GhcrError, LayoutError, REQUEST_TIMEOUT_MS } from '@domains/ghcr';
 import { BloomFilter, HashDelta, hashKey, LedgerError } from '@domains/ledger';
 import { FEED_CODEC, FEED_PROVISIONAL, FEED_SUSPECT, FEED_SUSPECT_CERT, PackError, PackReader } from '@domains/pack';
 import { buildRoot } from '@domains/root';
@@ -78,10 +78,10 @@ function rootFiles(dir, packs, { gaps } = {}) {
 // layer's bytes (SegmentOptions.facts). `quarantined` names the segments
 // pushed quarantined (ruling 23), so the root file marks them: `isc` (ISC's
 // day segment) and `b` (oi-nrd's window of 06:00).
-async function dayRoot(dir, { behind = false, hour5Rows = null, oiPsl = PSL, oiFacts = {}, quarantined = [] } = {}) {
+async function dayRoot(dir, { behind = false, hour5Rows = null, oiPsl = PSL, oiFacts = {}, quarantined = [], earlierKey = 'com.old-synthetic' } = {}) {
   const facts = (k) => ({ ...(oiFacts[k] === undefined ? {} : { facts: oiFacts[k] }), ...(quarantined.includes(k) ? { quarantine: true } : {}) });
   const packs = [
-    await tierPack('domains', 'd', '2026-10-26T00:00:00Z', [domain('com.old-synthetic', 'thc-ct', dayNo('2026-10-26'))], { sources: ['thc-ct'] }),
+    await tierPack('domains', 'd', '2026-10-26T00:00:00Z', [domain(earlierKey, 'thc-ct', dayNo('2026-10-26'))], { sources: ['thc-ct'] }),
     await segment('thc-ct', '2026-10-27T00:00:00Z', '2026-10-28T00:00:00Z', [
       domain('com.old-synthetic', 'thc-ct', 299),
       domain('com.thc-synthetic', 'thc-ct', 299),
@@ -709,6 +709,70 @@ test('day cli: the packs read from GHCR with no credential give the files the pa
       assert.match(x.text, new RegExp(`^day: FAIL fault the root names ${named} as ${gone} \\(\\d+ B\\), which GHCR does not give with no credential \\(GHCR holds no blob `, 'm'));
       assert.equal(existsSync(join(dir, `gone${i}`, 'day.json')), false);
     }
+  }));
+
+test('day cli: a partial GHCR range that stalls after the feed is staged is retried before the ledger is written', (t) =>
+  inTmp(async (dir) => {
+    const r = await dayRoot(dir, { earlierKey: 'zzz.unqueried-synthetic' });
+    const local = join(dir, 'local');
+    const remote = join(dir, 'remote');
+    assert.equal((await call(main, args(r, local, ['--first-ledger']))).code, EXIT.ok);
+    const parts = new Map(r.packs.flatMap((p) => [...blobsOf(p)]));
+    const manifests = new Map(r.packs.map((p) => [p.digest, p.text]));
+    const target = sha(r.packs[0].parts[0]);
+    const asks = [];
+    let cancelled = false;
+    const stalled = Promise.withResolvers();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      const { hostname, pathname } = new URL(url);
+      assert.equal(hostname, 'ghcr.io');
+      const [kind, digest] = pathname.split('/').slice(-2);
+      if (kind === 'manifests') {
+        assert.ok(manifests.has(digest), pathname);
+        return new Response(manifests.get(digest), { headers: { 'content-type': 'application/vnd.oci.image.manifest.v1+json' } });
+      }
+      assert.equal(kind, 'blobs');
+      const bytes = parts.get(digest);
+      assert.ok(bytes, pathname);
+      const range = new Headers(init.headers).get('range');
+      const [, startText, endText] = /^bytes=(\d+)-(\d+)$/.exec(range);
+      const start = Number(startText);
+      const end = Number(endText);
+      const headers = { 'content-range': `bytes ${start}-${end}/${bytes.length}` };
+      if (digest === target) {
+        asks.push({ pathname, range });
+        assert.equal(existsSync(join(remote, 'feed', 'manifest.json')), true);
+        if (asks.length === 1) {
+          let sent = false;
+          const body = new ReadableStream(
+            {
+              pull(controller) {
+                if (sent) return;
+                sent = true;
+                controller.enqueue(new Uint8Array([255]));
+                stalled.resolve();
+              },
+              cancel() {
+                cancelled = true;
+              },
+            },
+            { highWaterMark: 0 },
+          );
+          return new Response(body, { status: 206, headers });
+        }
+        assert.equal(cancelled, true);
+      }
+      return new Response(bytes.subarray(start, end + 1), { status: 206, headers });
+    });
+    const run = call(main, noInputs(args(r, remote, ['--first-ledger'])));
+    await Promise.race([stalled.promise, run.then((result) => assert.fail(`day finished before the stalled read: ${result.text}`))]);
+    t.mock.timers.tick(REQUEST_TIMEOUT_MS);
+    const result = await run;
+    assert.equal(result.code, EXIT.ok, result.text);
+    assert.equal(asks.length, 2);
+    assert.deepEqual(asks[0], asks[1]);
+    for (const file of ['ledger/filter.dlbf', 'ledger/delta.dlbd', 'day.json']) assert.deepEqual(readFileSync(join(remote, file)), readFileSync(join(local, file)), file);
   }));
 
 test('day cli: an output directory that is a file, or under a file, is exit 2 before anything is read', () =>

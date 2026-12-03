@@ -131,6 +131,12 @@ export class GhcrError extends Error {
   }
 }
 
+class BodyTimeoutError extends GhcrError {
+  constructor(timeoutMs: number) {
+    super("timeout", `a body did not arrive within ${timeoutMs / 1000} s`);
+  }
+}
+
 export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
 // One reader's dial: the fetch, its limits, and what it counted.
@@ -215,7 +221,7 @@ export async function readCapped(res: Response, max: number, timeoutMs = REQUEST
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancel: (() => void) | undefined;
   const late = new Promise<never>((_, fail) => {
-    timer = setTimeout(() => fail(new GhcrError("timeout", `a body did not arrive within ${timeoutMs / 1000} s`)), timeoutMs);
+    timer = setTimeout(() => fail(new BodyTimeoutError(timeoutMs)), timeoutMs);
     cancel = () => fail(new GhcrError("timeout", "the GHCR read was canceled"));
     signal?.addEventListener("abort", cancel, { once: true });
   });
@@ -561,6 +567,10 @@ export interface ReaderOptions {
   cache?: GhcrCache;
   timeoutMs?: number;
   maxRangeBytes?: number;
+  // A fully buffered range can be replayed once after a body timeout. It
+  // shares the second pass with expired signed-URL recovery. Each pass has
+  // the ordinary head and body deadlines.
+  retryRangeBodyTimeout?: boolean;
   // The repositories this reader reads: `<namespace>/<package...>` only, any
   // other refused with `usage` before a request. Default NAMESPACE.
   namespace?: string;
@@ -592,6 +602,7 @@ export function ghcrReader(options: ReaderOptions): GhcrReader {
   const d = dialer(options);
   const cache = options.cache ?? null;
   const maxRange = options.maxRangeBytes ?? RANGE_MAX_BYTES;
+  const retryRangeBodyTimeout = options.retryRangeBodyTimeout === true;
   const namespace = options.namespace ?? NAMESPACE;
   if (typeof namespace !== "string" || !NAMESPACE_PATH.test(namespace)) throw new GhcrError("usage", `the namespace ${JSON.stringify(namespace)} is not lowercase path components joined by /`);
   const allowed = options.allowBlobHosts ?? [];
@@ -800,20 +811,28 @@ export function ghcrReader(options: ReaderOptions): GhcrReader {
     const rangeHeader = `bytes=${start}-${end - 1}`;
     for (const fresh of [false, true]) {
       const s = await signedUrl(repo, digest, rangeHeader, fresh, options);
-      if ("direct" in s) {
-        const { bytes, size } = await rangeBytes(s.direct, start, end, what, "GHCR", signal);
-        return { bytes, size, host: REGISTRY_HOST, unexpected: false, se: null, signed: "registry" };
+      try {
+        if ("direct" in s) {
+          const { bytes, size } = await rangeBytes(s.direct, start, end, what, "GHCR", signal);
+          return { bytes, size, host: REGISTRY_HOST, unexpected: false, se: null, signed: "registry" };
+        }
+        const u = new URL(s.signed.url);
+        // The signed URL carries its own authority: no Authorization goes there.
+        const res = await send(d, u.href, null, { range: rangeHeader }, "GET", signal);
+        if (s.from === "cache" && !fresh && (res.status === 401 || res.status === 403 || res.status === 404)) {
+          // A kept URL the host no longer honours: ask the registry for a new one, once.
+          await discard(res);
+          continue;
+        }
+        const { bytes, size } = await rangeBytes(res, start, end, what, u.host, signal);
+        return { bytes, size, host: u.host, unexpected: !u.hostname.endsWith(BLOB_HOST_SUFFIX), se: s.signed.se, signed: s.from };
+      } catch (e) {
+        if (!retryRangeBodyTimeout || !(e instanceof BodyTimeoutError)) throw e;
+        checkRangeSignal(signal);
+        if (fresh) throw new GhcrError("timeout", `${what}: ${e.message}`);
+        // readCapped has canceled the response and released none of its bytes.
+        // The next pass asks GHCR for the same digest and range, bypassing a kept URL.
       }
-      const u = new URL(s.signed.url);
-      // The signed URL carries its own authority: no Authorization goes there.
-      const res = await send(d, u.href, null, { range: rangeHeader }, "GET", signal);
-      if (s.from === "cache" && !fresh && (res.status === 401 || res.status === 403 || res.status === 404)) {
-        // A kept URL the host no longer honours: ask the registry for a new one, once.
-        await discard(res);
-        continue;
-      }
-      const { bytes, size } = await rangeBytes(res, start, end, what, u.host, signal);
-      return { bytes, size, host: u.host, unexpected: !u.hostname.endsWith(BLOB_HOST_SUFFIX), se: s.signed.se, signed: s.from };
     }
     // The loop returns or throws on its second pass, which asks the registry.
     throw new GhcrError("upstream", `${what}: no answer`);

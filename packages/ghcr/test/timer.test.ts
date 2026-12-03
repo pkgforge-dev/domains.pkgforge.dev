@@ -5,7 +5,7 @@
 // fetchers and bodies are synthetic; no test reaches the network.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dialer, GhcrError, ghcrReader, readCapped, send } from "../src/reader.ts";
+import { dialer, GhcrError, ghcrReader, memoryCache, readCapped, send } from "../src/reader.ts";
 
 const UA = "domains.pkgforge.dev/test (synthetic)";
 const URL_ = "https://ghcr.io/v2/pkgforge-dev/domains.pkgforge.dev/ref/manifests/a";
@@ -149,4 +149,90 @@ test("timer: a reader's manifest body and range body that never come end at the 
     assert.equal(state.settled(), true, `${label}: ended at the time`);
     await assert.rejects(p, (e: unknown) => e instanceof GhcrError && e.code === "timeout" && /within 10 s/.test(e.message), label);
   }
+});
+
+test("timer: a range body timeout discards partial bytes and re-reads the same range through a fresh signed URL", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const digest = `sha256:${"1".repeat(64)}`;
+  const registry = `https://ghcr.io/v2/${REPO}/blobs/${digest}`;
+  const cached = "https://pkg-containers.githubusercontent.com/old";
+  const fresh = "https://pkg-containers.githubusercontent.com/new";
+  const rangeHeaders = { "content-range": "bytes 1-3/5", "content-length": "3" };
+  const calls: { url: string; range: string | null }[] = [];
+  let cancelled = false;
+  const cache = memoryCache();
+  await cache.put(`ghcr:u:${REPO}@${digest}`, JSON.stringify({ url: cached, se: null }), 600);
+  const g = ghcrReader({
+    userAgent: UA,
+    cache,
+    timeoutMs: T,
+    retryRangeBodyTimeout: true,
+    async fetcher(url, init) {
+      const headers = new Headers(init.headers);
+      calls.push({ url, range: headers.get("range") });
+      if (url === registry) {
+        assert.equal(cancelled, true);
+        return new Response(null, { status: 307, headers: { location: fresh } });
+      }
+      assert.equal(headers.has("authorization"), false);
+      if (url === cached) {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array([99]));
+          },
+          cancel() {
+            cancelled = true;
+          },
+        });
+        return new Response(body, { status: 206, headers: rangeHeaders });
+      }
+      assert.equal(url, fresh);
+      return new Response(new Uint8Array([1, 2, 3]), { status: 206, headers: rangeHeaders });
+    },
+  });
+  const p = g.readRange(REPO, digest, 1, 4);
+  const state = track(p);
+  await flush();
+  t.mock.timers.tick(T);
+  await settle();
+  assert.equal(state.settled(), true);
+  const result = await p;
+  assert.deepEqual(result.bytes, new Uint8Array([1, 2, 3]));
+  assert.equal(result.signed, "registry");
+  assert.deepEqual(
+    calls,
+    [cached, registry, fresh].map((url) => ({ url, range: "bytes=1-3" })),
+  );
+});
+
+test("timer: two stalled range bodies end with a typed timeout and no third request", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const digest = `sha256:${"2".repeat(64)}`;
+  let cancelled = 0;
+  const g = ghcrReader({
+    userAgent: UA,
+    timeoutMs: T,
+    retryRangeBodyTimeout: true,
+    async fetcher() {
+      const body = new ReadableStream<Uint8Array>({
+        cancel() {
+          cancelled += 1;
+        },
+      });
+      return new Response(body, { status: 206, headers: { "content-range": "bytes 0-2/3", "content-length": "3" } });
+    },
+  });
+  const p = g.readRange(REPO, digest, 0, 3);
+  const state = track(p);
+  await flush();
+  t.mock.timers.tick(T);
+  await settle();
+  assert.equal(state.settled(), false);
+  assert.equal(g.dial.count, 2);
+  t.mock.timers.tick(T);
+  await settle();
+  assert.equal(state.settled(), true);
+  await assert.rejects(p, (e: unknown) => e instanceof GhcrError && e.code === "timeout" && e.message.includes(digest));
+  assert.equal(cancelled, 2);
+  assert.equal(g.dial.count, 2);
 });

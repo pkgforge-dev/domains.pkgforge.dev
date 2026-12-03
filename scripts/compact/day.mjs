@@ -453,7 +453,17 @@ export async function main(argv, deps = {}) {
 // a few bytes: a filter over the real cap needs about 1.5 billion keys.
 async function dayJob(
   argv,
-  { reader = anonymousReader(), out = console.log, err = console.error, env = process.env, sleep, random, build = buildDay, readRoot = rootOf, ledgerMaxBytes = LEDGER_MAX_BYTES },
+  {
+    reader = anonymousReader({ retryRangeBodyTimeout: true }),
+    out = console.log,
+    err = console.error,
+    env = process.env,
+    sleep,
+    random,
+    build = buildDay,
+    readRoot = rootOf,
+    ledgerMaxBytes = LEDGER_MAX_BYTES,
+  },
 ) {
   const deps = { sleep, random, log: (l) => err(`day: ${l}`) };
   let inputsDir;
