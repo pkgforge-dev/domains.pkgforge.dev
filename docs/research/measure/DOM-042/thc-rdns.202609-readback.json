@@ -1,0 +1,132 @@
+{
+  "schema": "domains.thc-rdns-anonymous-readback.v1",
+  "startedAt": "2026-12-03T08:23:58.137Z",
+  "completedAt": "2026-12-03T10:14:16.200Z",
+  "publication": {
+    "run": 47053252735,
+    "attempt": 1,
+    "head": "e2b898e0b9cee7eefaddf1196b8fcea125083967",
+    "artifactId": 15693509555,
+    "artifactZipSha256": "b7803a20d1baa4222da469420eef8fa17258ff821ffa8748218f1368f2028343",
+    "receiptFileSha256": "ae85aef0f0484537f5b75734629fe51f3e72d768bff0a1aa22bb6334f512127f"
+  },
+  "planArtifact": {
+    "run": 47050886332,
+    "attempt": 1,
+    "artifact": 15693368751,
+    "zipBytes": 1021,
+    "zipSha256": "4e0c46c65464c7cf9f776b8c1056b16287a82bd8e8bc7971ad47e9542a6be4eb",
+    "fileBytes": 1737,
+    "fileSha256": "929e22f3307e702721c2b4381e2fd599975897506a0a35784e5c8c85a8a4e6ca",
+    "sha256": "9455b2f919f413ab4888010d397cb1eabb7efb45f0fbc3464f59804f03758be1",
+    "bytes": 37046639482,
+    "archiveSha256": "c6871ad14e6210a1f389eded64a9913ed998f624242adfe10c074f3dcaf8b24e"
+  },
+  "target": {
+    "repository": "pkgforge-dev/domains.pkgforge.dev/obs",
+    "monthTag": "thc-rdns.202609"
+  },
+  "planSha256": "9455b2f919f413ab4888010d397cb1eabb7efb45f0fbc3464f59804f03758be1",
+  "archive": {
+    "bytes": 37046639482,
+    "sha256": "c6871ad14e6210a1f389eded64a9913ed998f624242adfe10c074f3dcaf8b24e",
+    "manifestDigest": "sha256:a50d60fc64416d3ba734a5e9b0e3039772e9ac74d14f26932ba0ad79e9aeba37"
+  },
+  "chunks": [
+    {
+      "index": 0,
+      "offset": 0,
+      "tag": "thc-rdns.202609.c00",
+      "bytes": 4294967296,
+      "sha256": "08e42cc75631b2b33b2508538b65ed1e66936d9d9e8e274925494add853afebc",
+      "manifestDigest": "sha256:dbf222aa183a6803cc7b4845c1892f4f315995e7a5ff7e15a1edf5d86008ca56"
+    },
+    {
+      "index": 1,
+      "offset": 4294967296,
+      "tag": "thc-rdns.202609.c01",
+      "bytes": 4294967296,
+      "sha256": "9b8a9815132ea28f3c7f9aef07ae80d381700cae0d2cf72118ec06af184473c4",
+      "manifestDigest": "sha256:4310fb2aa5c6673eeb751807d0fb07f735dcfa27de7ffb5034b1665071ddf8ee"
+    },
+    {
+      "index": 2,
+      "offset": 8589934592,
+      "tag": "thc-rdns.202609.c02",
+      "bytes": 4294967296,
+      "sha256": "b26a45df233cda3a7562abdacd5dee702b9c36688f00fa9e1df128abd5b9daa5",
+      "manifestDigest": "sha256:bf85b1a221655985b4285f5f73175411de7470be4a1e8b4962f23c563c60fed1"
+    },
+    {
+      "index": 3,
+      "offset": 12884901888,
+      "tag": "thc-rdns.202609.c03",
+      "bytes": 4294967296,
+      "sha256": "1106db9113ba43768a40ee52628d2651d4eb45c6ec01fab880889a8b0f972c3c",
+      "manifestDigest": "sha256:7bd5e39acd730323b5fcefeaf5f474c84b21ce21167763436bc19668fc6f22f5"
+    },
+    {
+      "index": 4,
+      "offset": 17179869184,
+      "tag": "thc-rdns.202609.c04",
+      "bytes": 4294967296,
+      "sha256": "1b7afa8d5c4dcd0563f1a6324f3103524477b7dbd4afa53ae8b3c8b52c9dd450",
+      "manifestDigest": "sha256:20dab85def33a20a6e9b8bd898a4e418c746cffb2eead0a6e3984eb29ab2eac3"
+    },
+    {
+      "index": 5,
+      "offset": 21474836480,
+      "tag": "thc-rdns.202609.c05",
+      "bytes": 4294967296,
+      "sha256": "6a462768dd3af145119cf3f554bc2689bfcb08ff9e33837a0381cc72c97d2c08",
+      "manifestDigest": "sha256:52fa184bd1533dc7fad134810af23447d7cd82311e23059500773b1682fc6a9c"
+    },
+    {
+      "index": 6,
+      "offset": 25769803776,
+      "tag": "thc-rdns.202609.c06",
+      "bytes": 4294967296,
+      "sha256": "3cf71fcca273914a7e334ce9bf40db28245b930ebcf81256ab7ed59cfa8bfd87",
+      "manifestDigest": "sha256:ca47e9898fa3025984baa601fbbea4957e08eae5d0e5a55826aad04f21763eba"
+    },
+    {
+      "index": 7,
+      "offset": 30064771072,
+      "tag": "thc-rdns.202609.c07",
+      "bytes": 4294967296,
+      "sha256": "99e53a726ca7dfa8f4aee4f9c105ae397df28cc4e8f4c3abf9f806314c715c4c",
+      "manifestDigest": "sha256:195d5a8879e8219ece12337fcdc55e4e7a01b4d4be54128f4a0e662ed86f8d31"
+    },
+    {
+      "index": 8,
+      "offset": 34359738368,
+      "tag": "thc-rdns.202609.c08",
+      "bytes": 2686901114,
+      "sha256": "9a968f42a91c358b1335db600cd0d1020d617e3bf38b4a3956b4dbe51c181cce",
+      "manifestDigest": "sha256:dbfc510316be0064563e43f40dba6ca63ea12505bf8b974df7e356b1f79b7c24"
+    }
+  ],
+  "stableTags": [
+    "thc-rdns.202609",
+    "thc-rdns.202609.c00",
+    "thc-rdns.202609.c01",
+    "thc-rdns.202609.c02",
+    "thc-rdns.202609.c03",
+    "thc-rdns.202609.c04",
+    "thc-rdns.202609.c05",
+    "thc-rdns.202609.c06",
+    "thc-rdns.202609.c07",
+    "thc-rdns.202609.c08"
+  ],
+  "ranges": 2209,
+  "rangeBytes": 16777216,
+  "hosts": [
+    "pkg-containers.githubusercontent.com"
+  ],
+  "httpRequests": 2264,
+  "anonymousTokenRequests": 0,
+  "transientRetries": 0,
+  "rateLimitPauses": 0,
+  "streamElapsedSeconds": 6607.026,
+  "maxRssKiB": 223404
+}

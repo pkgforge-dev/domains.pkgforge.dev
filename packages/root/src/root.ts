@@ -31,6 +31,8 @@
 //                 other pack, never false, so a root with no quarantined
 //                 segment holds the fields a writer of commit 137a220 knows: a
 //                 writer of an earlier commit refuses a field it does not know
+//   dumps         optional raw archive catalogs. dumps.rdns names verified OBS
+//                 month manifests and does not contribute to pack derivation
 //   withdrawn     the manifests a rollback took out of the live set, each with
 //                 `at`, the created of the root that withdrew it, sorted by
 //                 manifest; [] in the first root. No live pack names one, and
@@ -75,6 +77,8 @@ export type RootTier = (typeof ROOT_TIERS)[number];
 export const DATASETS: readonly TierDataset[] = Object.freeze(Object.keys(TIER_DATASETS) as TierDataset[]);
 // The fields of root.json and of a pack entry, in the order they are written.
 export const ROOT_FIELDS = Object.freeze(["format", "root_seq", "as_of", "created", "previous", "psl", "psl_live", "corpus_since", "gaps", "through", "counts", "datasets", "withdrawn"] as const);
+export const RDNS_MONTH_TAG = /^thc-rdns\.(\d{4}(?:0[1-9]|1[0-2]))(?:\.([0-9a-f]{12}))?$/;
+const RDNS_FIELDS = Object.freeze(["tag", "manifest", "sha256"] as const);
 export const PACK_FIELDS = Object.freeze(["repo", "tag", "tier", "span", "manifest", "pack", "idx", "parts", "count", "key_min", "key_max", "sources", "psl"] as const);
 // A pack entry's optional fields: `time`, written after `parts` when the pack
 // has a time copy, and `quarantine`, written last on a quarantined segment.
@@ -160,6 +164,14 @@ export interface Withdrawn {
   readonly at: string;
 }
 
+// The month and optional archive SHA-12 revision are in the tag. The
+// manifest pins the ordered chunk descriptors in the fixed OBS repository.
+export interface RdnsDump {
+  readonly tag: string;
+  readonly manifest: string;
+  readonly sha256: string;
+}
+
 export interface RootJson {
   readonly format: typeof ROOT_FORMAT;
   readonly root_seq: number;
@@ -174,6 +186,7 @@ export interface RootJson {
   readonly counts: Readonly<Record<string, DatasetCount>>;
   readonly datasets: Readonly<Record<string, readonly PackEntry[]>>;
   readonly withdrawn: readonly Withdrawn[];
+  readonly dumps?: { readonly rdns: readonly RdnsDump[] };
 }
 
 export const HEX64 = /^[0-9a-f]{64}$/;
@@ -505,6 +518,35 @@ function withdrawnOf(v: unknown, createdMs: number, strict: boolean): Map<string
   return out;
 }
 
+function checkDumps(v: unknown, strict: boolean, manifests: Map<string, string>, withdrawn: Map<string, string>): void {
+  if (!isObj(v)) throw schema("dumps is not an object");
+  unknownFields(v, ["rdns"], "dumps", strict);
+  if (!strict && !Object.hasOwn(v, "rdns")) return;
+  if (!Array.isArray(v.rdns) || v.rdns.length === 0) throw schema("dumps.rdns is not a nonempty list");
+  const identities = new Set<string>();
+  let last = "";
+  for (const [i, dump] of v.rdns.entries()) {
+    const at = `dumps.rdns[${i}]`;
+    if (!isObj(dump)) throw schema(`${at} is not an object`);
+    required(dump, RDNS_FIELDS, at);
+    unknownFields(dump, RDNS_FIELDS, at, strict);
+    const tag = typeof dump.tag === "string" ? RDNS_MONTH_TAG.exec(dump.tag) : null;
+    if (tag === null || typeof dump.sha256 !== "string" || !HEX64.test(dump.sha256) || (tag[2] !== undefined && !dump.sha256.startsWith(tag[2]))) {
+      throw schema(`${at} needs a monthly archive tag and matching archive SHA-256`);
+    }
+    if (typeof dump.manifest !== "string" || !DIGEST.test(dump.manifest)) throw schema(`${at}.manifest is not a sha256: digest`);
+    if (!(tag[0] > last)) throw schema("dumps.rdns is not sorted by tag and distinct");
+    last = tag[0];
+    const identity = `${tag[1]}:${dump.sha256}`;
+    if (identities.has(identity)) throw schema(`${at} repeats the archive SHA-256 for its month`);
+    identities.add(identity);
+    const seen = manifests.get(dump.manifest);
+    if (seen !== undefined) throw new RootError("live-set", `${at} names the manifest ${dump.manifest}, which ${seen} names too`);
+    if (withdrawn.has(dump.manifest)) throw new RootError("withdrawn", `${at} names a withdrawn manifest ${dump.manifest}`);
+    manifests.set(dump.manifest, at);
+  }
+}
+
 export interface ValidateOptions {
   // A writer (the default) refuses a field or a dataset it does not know, so
   // it never carries forward what it cannot check. A reader passes false and
@@ -519,7 +561,7 @@ export function validateRoot(json: unknown, options: ValidateOptions = {}): Root
   // The format first: a reader refuses a root it does not know (section 11).
   if (json.format !== ROOT_FORMAT) throw new RootError("format", `the format is ${JSON.stringify(json.format ?? null)}; this reader knows ${ROOT_FORMAT}`);
   required(json, ROOT_FIELDS, "root.json");
-  unknownFields(json, ROOT_FIELDS, "root.json", strict);
+  unknownFields(json, [...ROOT_FIELDS, "dumps"], "root.json", strict);
   if (!isWhole(json.root_seq) || json.root_seq < 1) throw schema(`root_seq is ${JSON.stringify(json.root_seq)}, not a whole number of at least 1`);
   const createdMs = msOf(json.created, "created");
   if (json.as_of !== null) msOf(json.as_of, "as_of");
@@ -557,6 +599,7 @@ export function validateRoot(json: unknown, options: ValidateOptions = {}): Root
     checkLiveSet(ds, list, gaps);
     known[ds] = list;
   }
+  if (Object.hasOwn(json, "dumps")) checkDumps(json.dumps, strict, digests, withdrawn);
   const d = derive(known);
   const check = (field: string, got: unknown, want: unknown): void => {
     if (canonical(got) !== canonical(want)) throw new RootError("derived", `${field} is ${canonical(got)}; the packs give ${canonical(want)}`);
@@ -594,6 +637,13 @@ export function checkForward(live: RootJson, next: RootJson, options: { rollback
     for (const [id, t] of Object.entries(live.through)) {
       const now = next.through[id];
       if (now === undefined || now < t) throw new RootError("stale", `the new root has through.${id} ${now ?? "none"}, below the live root's ${t}; only a rollback lowers a source's through`);
+    }
+    const nextDumps = new Map(next.dumps?.rdns?.map((dump) => [dump.tag, dump]));
+    for (const dump of live.dumps?.rdns ?? []) {
+      const held = nextDumps.get(dump.tag);
+      if (held?.manifest !== dump.manifest || held.sha256 !== dump.sha256) {
+        throw new RootError("stale", `the new root does not carry archive ${dump.tag} at ${dump.manifest}; only a rollback removes it`);
+      }
     }
   }
   if (!(next.created > live.created)) throw new RootError("time", `the new root is created ${next.created}, not after the live root's ${live.created}`);

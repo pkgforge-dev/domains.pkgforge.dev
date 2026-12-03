@@ -31,7 +31,7 @@ function artifact(layers, changed, annotations) {
   return { bytes, digest: digestOf(bytes), size: bytes.length };
 }
 
-function monthArtifact(plan, sha256) {
+export function monthlyArchiveManifest(plan, sha256) {
   return artifact(plan.chunks.map(monthlyLayer), plan.source.lastModified, {
     [SHA256_ANNOTATION]: plan.archive.sha256,
     [`${PREFIX}source`]: 'thc-rdns',
@@ -45,6 +45,10 @@ function monthArtifact(plan, sha256) {
     [`${PREFIX}records`]: String(plan.csv.records),
     [`${PREFIX}plan-sha256`]: sha256,
   });
+}
+
+export function monthlyChunkManifest(layer, changed) {
+  return artifact([layer], changed, { [SHA256_ANNOTATION]: layer.digest.slice(7) });
 }
 
 async function observe(reader, repository, tag, deps) {
@@ -235,7 +239,7 @@ export async function publishMonthlyArchive(
   const deps = { env, oras, request, random, log, signal, sleep: sleep ?? ((ms) => delay(ms, undefined, { signal })) };
   const { repository, monthTag } = target;
   const read = (tag) => observe(reader, repository, tag, deps);
-  const manifest = monthArtifact(plan, sha256);
+  const manifest = monthlyArchiveManifest(plan, sha256);
   const before = requireArtifact(await read(monthTag), manifest, monthTag);
   const work = await mkdtemp(join(await realpath(directory), 'thc-rdns-oci-'));
   const publish = writer(work, `${REGISTRY_HOST}/${repository}`, deps);
@@ -264,7 +268,7 @@ export async function publishMonthlyArchive(
       signal,
       observe: ({ target: { tag } }) => (written.has(tag) ? published(tag, written.get(tag)) : read(tag)),
       put: async ({ target: { tag }, layer, read }) => {
-        const part = artifact([layer], plan.source.lastModified, { [SHA256_ANNOTATION]: layer.digest.slice(7) });
+        const part = monthlyChunkManifest(layer, plan.source.lastModified);
         await publish(tag, part, layer, read);
         written.set(tag, part.digest);
       },

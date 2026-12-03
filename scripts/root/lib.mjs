@@ -7,8 +7,7 @@
 //   readRootJson(reader, ref)     a root manifest and its layer root.json alone, validated as a reader
 //   previousRoots(live, read)    the bounded walk of previous roots for settlement and stale gaps
 //   packFacts(reader, 'PKG:TAG')  the root's entry for a pack: its manifest and its index head, and its time index head when it has a time copy (one range read each)
-//   missingPacks(reader, root)    every pack the root names that GHCR does not hold, by a HEAD by digest
-//   publish({ root, layers, expected, live, rollback }, ctx)   the dated push, the guard, the move, the read-back
+//   publish({ root, layers, expected, live, rollback }, ctx)   layer limits, the HEADs, the dated push, the guard, the move, the read-back
 //   login(work, deps), fetchTag(ctx, tag, repoRef)   the job's token: a registry config, and a tag read with it
 //   tagAs(ctx, { ref, from, digest, tag, expected })  `oras tag` of a pushed manifest as a moving tag; the
 //                                 one move of root:latest and of the moving tags of state (DOM-024)
@@ -281,26 +280,32 @@ export async function packFacts(reader, ref, deps = {}, expectedDigest = null) {
   }
 }
 
-// Every pack of `root` whose manifest GHCR does not hold, by an anonymous
-// HEAD by digest, HEAD_CONCURRENCY at a time. A 404 is missing; any other
-// failure throws.
-export async function missingPacks(reader, root, deps = {}) {
-  const all = Object.values(root.datasets).flat();
-  const missing = [];
+// Packs and raw archives share the bounded anonymous HEAD pool. Both use
+// immutable manifest digests; neither needs another read of the payload.
+async function checkRootArtifacts(reader, root, rolledBack, deps) {
+  const all = [
+    ...Object.values(root.datasets)
+      .flat()
+      .map(({ repo, tag, manifest }) => ({ repo, tag, manifest, kind: 'pack' })),
+    ...(root.dumps?.rdns ?? []).map(({ tag, manifest }) => ({ repo: repoOf('obs'), tag, manifest, kind: 'archive' })),
+  ];
+  const missing = { pack: [], archive: [] };
   let next = 0;
   const worker = async () => {
     while (next < all.length) {
-      const p = all[next++];
+      const { repo, tag, manifest, kind } = all[next++];
       try {
-        await readPaused(`the HEAD of ${p.manifest}`, () => reader.headManifest(p.repo, p.manifest), pausing(deps));
+        await readPaused(`the HEAD of ${manifest}`, () => reader.headManifest(repo, manifest), pausing(deps));
       } catch (e) {
-        if (e instanceof GhcrError && (e.code === 'missing' || e.code === 'refused')) missing.push(`${p.repo.slice(NAMESPACE.length + 1)}:${p.tag} ${p.manifest} (${e.message})`);
+        if (e instanceof GhcrError && (e.code === 'missing' || e.code === 'refused')) missing[kind].push(`${repo.slice(NAMESPACE.length + 1)}:${tag} ${manifest} (${e.message})`);
         else throw e;
       }
     }
   };
   await Promise.all(Array.from({ length: Math.min(HEAD_CONCURRENCY, all.length) }, worker));
-  return missing.sort();
+  for (const [kind, refs] of Object.entries(missing)) {
+    if (refs.length > 0) throw new Fault(`the ${rolledBack ? 'rolled-back' : 'next'} root names ${refs.length} ${kind}(s) GHCR does not hold, so latest is left as it is: ${refs.sort().join('; ')}`);
+  }
 }
 
 // ---------------------------------------------------------------- oras with the job's token
@@ -441,6 +446,10 @@ export async function guardLatest({ expected, found, live, next, rollback = fals
 // holds another manifest, a dated root that does not read anonymously).
 export async function publish({ root, layers, expected, live, rollback = false }, ctx) {
   const { deps, reader, work } = ctx;
+  for (const title of LAYERS) {
+    if (layers[title].byteLength > LAYER_MAX_BYTES) throw new Fault(`${title} exceeds the root layer limit of ${LAYER_MAX_BYTES} B`);
+  }
+  await checkRootArtifacts(reader, root, rollback, deps);
   const lines = [];
   const tag = rootTag(root.created);
   const guard = async () => guardLatest({ expected, found: (await fetchTag(ctx, LATEST))?.digest ?? null, live, next: root, rollback }, reader, deps);

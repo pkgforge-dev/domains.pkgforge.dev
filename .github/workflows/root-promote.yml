@@ -98,6 +98,11 @@ on:
         default: false
   workflow_dispatch:
     inputs:
+      add_rdns:
+        description: Admit a verified THC raw month by TAG@sha256:MANIFEST, with expected_root and no other move inputs
+        type: string
+        required: false
+        default: ""
       add:
         description: The packs to add, PACKAGE:TAG or PACKAGE:TAG@sha256:<64 lowercase hex digits>, separated by spaces or newlines
         type: string
@@ -206,9 +211,11 @@ jobs:
           ROLLBACK_TO: ${{ inputs.rollback_to }}
           GAP: ${{ inputs.gap }}
           EXPECTED_ROOT: ${{ inputs.expected_root }}
+          ADD_RDNS: ${{ inputs.add_rdns }}
           PARTIAL: ${{ inputs.partial }}
         run: |
           set -uo pipefail
+          ADD_RDNS="${ADD_RDNS:-}"
           # Split on spaces, tabs and newlines alike: a caller may pass a job
           # output of several lines. read -d '' reads to the end and exits 1 there.
           read -r -d '' -a adds <<< "$ADD" || true
@@ -228,8 +235,8 @@ jobs:
             echo "::error::gap holds $badgap, which is not SOURCE=YYYY-MM-DD"
             rc=2
           elif [ -n "$ROLLBACK_TO" ]; then
-            if [ "${#adds[@]}" -gt 0 ] || [ "${#replaces[@]}" -gt 0 ] || [ -n "$PSL" ] || [ "${#gaps[@]}" -gt 0 ] || [ -n "$EXPECTED_ROOT" ] || [ "$PARTIAL" = true ]; then
-              echo "::error::rollback_to takes no add, replace, psl, gap, expected_root or partial"
+            if [ "${#adds[@]}" -gt 0 ] || [ "${#replaces[@]}" -gt 0 ] || [ -n "$PSL" ] || [ "${#gaps[@]}" -gt 0 ] || [ -n "$EXPECTED_ROOT" ] || [ -n "$ADD_RDNS" ] || [ "$PARTIAL" = true ]; then
+              echo "::error::rollback_to takes no add, replace, psl, gap, expected_root, add_rdns or partial"
               rc=2
             else
               node scripts/root/rollback.mjs --to "$ROLLBACK_TO" || rc=$?
@@ -241,6 +248,7 @@ jobs:
             for g in "${gaps[@]}"; do args+=(--gap "$g"); done
             if [ -n "$PSL" ]; then args+=(--psl "$PSL"); fi
             if [ -n "$EXPECTED_ROOT" ]; then args+=(--expect-root "$EXPECTED_ROOT"); fi
+            if [ -n "$ADD_RDNS" ]; then args+=(--add-rdns "$ADD_RDNS"); fi
             if [ "$PARTIAL" = true ]; then args+=(--partial); fi
             node scripts/root/promote.mjs "${args[@]}" || rc=$?
           fi

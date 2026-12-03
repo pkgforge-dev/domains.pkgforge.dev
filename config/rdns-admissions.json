@@ -1,0 +1,16 @@
+{
+  "thc-rdns.202608@sha256:bd705bd81eac2b2c66e97e351ccd4cab63e36e17defbb7d0fd7f79907eee4219": {
+    "readbackSha256": "6cf9f43ee950afb331d6c588b05ab59df08be872d4f7ae22b3c19d2b5807bdc1",
+    "path": "2026/9/rdns-aug.csv.gz",
+    "lastModified": "2026-10-04T10:39:09Z",
+    "etag": "\"52dde70fab3d5de9bedb10a3f887c55caf847a79f84274791d4cd8eef7c4a947\"",
+    "records": 6179073284
+  },
+  "thc-rdns.202609@sha256:a50d60fc64416d3ba734a5e9b0e3039772e9ac74d14f26932ba0ad79e9aeba37": {
+    "readbackSha256": "80c4aff301bebf15375c481a2dc11e2abbf8c7832529fe73de78f3d3bb519bce",
+    "path": "2026/10/rdns-sept.csv.gz",
+    "lastModified": "2026-10-02T16:25:18Z",
+    "etag": "\"885201a2e0f5be3c1b2e94209ccaf5439e5f5ef1b6bb9912fceb2d1329059344\"",
+    "records": 6364111723
+  }
+}

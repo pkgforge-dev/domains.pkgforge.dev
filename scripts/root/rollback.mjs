@@ -39,7 +39,7 @@ import { canonical, createdOf, layerBytes, RootError, rollbackRoot } from '@doma
 import { anonymousReader, isNotPublic, PRIVATE_LINE } from '../ghcr/check-public.mjs';
 import { orasRunner } from '../ghcr/push.mjs';
 import { RateLimitError, realSleep } from '../ghcr/rate.mjs';
-import { EXIT, Fault, liveRoot, login, missingPacks, PrivateRoot, publish, ROOT_REF, readRoot, runAttempt, UsageError } from './lib.mjs';
+import { EXIT, Fault, liveRoot, login, PrivateRoot, publish, ROOT_REF, readRoot, runAttempt, UsageError } from './lib.mjs';
 
 const USAGE = 'usage: node scripts/root/rollback.mjs --to r-YYYYMMDDtHHMMSSz';
 const DATED = /^r-\d{8}t\d{6}z$/;
@@ -92,20 +92,23 @@ async function rollbackIn(to, deps) {
     // A re-run cannot tell whether promotions landed since the first attempt,
     // so it writes only what is already live: nothing.
     if (attempt > 1) {
-      if (canonical(live.root.datasets) === canonical(target.root.datasets) && canonical(live.root.gaps) === canonical(target.root.gaps)) {
-        out(`unchanged root:latest ${live.digest} root_seq ${live.root.root_seq} already names the datasets and gaps of ${to}: nothing written (re-run, attempt ${attempt})`);
+      const scope = live.root.dumps === undefined && target.root.dumps === undefined ? 'datasets and gaps' : 'datasets, gaps and archive catalog';
+      if (
+        canonical(live.root.datasets) === canonical(target.root.datasets) &&
+        canonical(live.root.gaps) === canonical(target.root.gaps) &&
+        canonical(live.root.dumps) === canonical(target.root.dumps)
+      ) {
+        out(`unchanged root:latest ${live.digest} root_seq ${live.root.root_seq} already names the ${scope} of ${to}: nothing written (re-run, attempt ${attempt})`);
         return EXIT.ok;
       }
       throw new Fault(
-        `a re-run (attempt ${attempt}) of a rollback is refused: root:latest is root_seq ${live.root.root_seq}, which does not name the datasets and gaps of ${to}, and promotions may have landed since the first attempt. Dispatch the rollback again. latest is left as it is`,
+        `a re-run (attempt ${attempt}) of a rollback is refused: root:latest is root_seq ${live.root.root_seq}, which does not name the ${scope} of ${to}, and promotions may have landed since the first attempt. Dispatch the rollback again. latest is left as it is`,
       );
     }
     const between = await checkWasLive(reader, live, target, to, deps);
     const root = rollbackRoot({ live: { root: live.root, digest: live.digest }, target: target.root, between, psl: live.root.psl, now: createdOf(deps.now()) });
     const layers = { 'root.json': layerBytes(root), 'sources.json': target.layers['sources.json'], 'coverage.json': target.layers['coverage.json'] };
     out(`built root_seq ${root.root_seq} as_of ${root.as_of ?? 'none'} with the datasets of ${to}`);
-    const missing = await missingPacks(reader, root, deps);
-    if (missing.length > 0) throw new Fault(`the rolled-back root names ${missing.length} pack(s) GHCR does not hold, so latest is left as it is: ${missing.join('; ')}`);
     const result = await publish({ root, layers, expected: live.digest, live: live.root, rollback: true }, ctx);
     for (const line of result.lines) out(line);
     return result.code;

@@ -116,13 +116,14 @@ import { orasRunner } from '../ghcr/push.mjs';
 import { RateLimitError, readPaused, realSleep } from '../ghcr/rate.mjs';
 import { DEFAULT_SOURCES, loadRegistry } from '../verify-pack.mjs';
 import { addedSegmentOfDay, gapKey, gapListed, repairedOnChain } from './gaps.mjs';
-import { EXIT, Fault, liveRoot, login, missingPacks, packFacts, parsePackRef, PrivateRoot, publish, runAttempt, tempDir, UsageError } from './lib.mjs';
+import { EXIT, Fault, liveRoot, login, packFacts, parsePackRef, PrivateRoot, publish, runAttempt, tempDir, UsageError } from './lib.mjs';
+import { checkRdnsWriter, parseRdnsPin, readRdnsArchive } from './rdns.mjs';
 
 export { EXIT };
 const USAGE =
-  'usage: node scripts/root/promote.mjs [--expect-root sha256:HEX64] [--add PKG:TAG[@sha256:HEX64]]... [--replace OLD[,OLD...]=NEW[@sha256:HEX64]]... [--psl psl-SHA12] [--gap SOURCE=YYYY-MM-DD]... [--fetched SOURCE=TIME]... [--coverage FILE] [--sources FILE] [--partial] | --fixture NAME';
+  'usage: node scripts/root/promote.mjs [--expect-root sha256:HEX64] [--add PKG:TAG[@sha256:HEX64]]... [--replace OLD[,OLD...]=NEW[@sha256:HEX64]]... [--psl psl-SHA12] [--gap SOURCE=YYYY-MM-DD]... [--fetched SOURCE=TIME]... [--coverage FILE] [--sources FILE] [--partial] | --add-rdns TAG@sha256:HEX64 --expect-root sha256:HEX64 | --fixture NAME';
 const REPEATED = new Set(['--add', '--replace', '--gap', '--fetched']);
-const SINGLE = new Set(['--psl', '--coverage', '--sources', '--fixture', '--expect-root']);
+const SINGLE = new Set(['--psl', '--coverage', '--sources', '--fixture', '--expect-root', '--add-rdns']);
 // A flag of no value.
 const SWITCH = new Set(['--partial']);
 // Packs read at once in step 2.
@@ -141,7 +142,7 @@ function parsePinnedPack(word, flag) {
 
 // The plan from argv, or UsageError.
 export function parsePromoteArgs(argv) {
-  const o = { add: [], replace: [], gap: [], fetched: [], psl: null, coverage: null, sources: null, fixture: null, partial: false, 'expect-root': null };
+  const o = { add: [], replace: [], gap: [], fetched: [], psl: null, coverage: null, sources: null, fixture: null, partial: false, 'expect-root': null, 'add-rdns': null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const eq = a.indexOf('=');
@@ -163,6 +164,13 @@ export function parsePromoteArgs(argv) {
   if (o.fixture !== null && argv.length !== 2) throw new UsageError('--fixture NAME takes no other flag');
   const expectedRoot = o['expect-root'];
   if (expectedRoot !== null && !DIGEST.test(expectedRoot)) throw new UsageError('--expect-root needs sha256:<64 lowercase hex digits>');
+  if (o['add-rdns'] !== null) {
+    if (expectedRoot === null) throw new UsageError('--add-rdns requires --expect-root');
+    if (o.add.length > 0 || o.replace.length > 0 || o.gap.length > 0 || o.fetched.length > 0 || o.psl !== null || o.coverage !== null || o.sources !== null || o.partial) {
+      throw new UsageError('--add-rdns takes only --expect-root');
+    }
+    return { rdns: parseRdnsPin(o['add-rdns']), expectedRoot };
+  }
   const add = o.add.map((word) => parsePinnedPack(word, '--add'));
   const replace = o.replace.map((r) => {
     const k = r.lastIndexOf('=');
@@ -369,12 +377,33 @@ export function dropCoveredGaps(gaps, add, fits = () => true, live = null, repai
   return { gaps: out, dropped, kept };
 }
 
+async function publishPromotion(root, layers, live, ctx) {
+  const { deps } = ctx;
+  const packs = Object.values(root.datasets).reduce((a, l) => a + l.length, 0);
+  deps.out(`built root_seq ${root.root_seq} as_of ${root.as_of ?? 'none'} created ${root.created} previous ${root.previous ?? 'none'} psl ${root.psl} psl_live ${root.psl_live.length} packs ${packs}`);
+  const result = await publish({ root, layers, expected: live?.digest ?? null, live: live?.root ?? null }, ctx);
+  for (const line of result.lines) deps.out(line);
+  return result.code;
+}
+
+async function promoteRdns(pin, live, ctx) {
+  const { deps, reader } = ctx;
+  const addRdns = await readRdnsArchive(reader, pin, deps);
+  const held = live.root.dumps?.rdns.some((dump) => dump.tag === addRdns.tag && dump.manifest === addRdns.manifest && dump.sha256 === addRdns.sha256);
+  if (held) {
+    deps.out(`unchanged root:latest ${live.digest} root_seq ${live.root.root_seq}: archive already admitted, nothing written`);
+    return EXIT.ok;
+  }
+  const root = buildRoot({ live, addRdns, psl: live.root.psl, now: createdOf(deps.now()) });
+  return publishPromotion(root, { ...live.layers, 'root.json': layerBytes(root) }, live, ctx);
+}
+
 // One promotion, past its arguments; throws UsageError, Fault, PrivateRoot,
 // RootError, GhcrError or RateLimitError, each mapped to its exit by main.
 async function promoteIn(plan, deps) {
   const { out, reader } = deps;
-  const registry = registryRows(plan.sources);
-  const coverage = plan.coverage === null ? null : readJsonFile(plan.coverage, 'the coverage table');
+  const registry = plan.rdns === undefined ? registryRows(plan.sources) : null;
+  const coverage = plan.coverage === null || plan.coverage === undefined ? null : readJsonFile(plan.coverage, 'the coverage table');
   if (coverage !== null && (typeof coverage !== 'object' || Array.isArray(coverage))) throw new UsageError(`the coverage table ${plan.coverage} is not a JSON object`);
   const attempt = runAttempt(deps.env);
   const work = tempDir(deps.tmp ?? deps.env.RUNNER_TEMP, 'root-promote-');
@@ -386,6 +415,7 @@ async function promoteIn(plan, deps) {
       throw new Fault(`root:latest changed: expected ${plan.expectedRoot}, found ${live?.digest ?? 'no live root'}`);
     }
     out(live === null ? 'live none: root:latest does not exist; this is the first root' : `live root:latest ${live.digest} root_seq ${live.root.root_seq} as_of ${live.root.as_of ?? 'none'}`);
+    if (plan.rdns !== undefined) return await promoteRdns(plan.rdns, live, ctx);
     const psl = plan.psl !== null ? await pinnedPsl(reader, plan.psl, deps) : (live?.root.psl ?? null);
     if (psl === null) throw new UsageError('the first root needs --psl psl-<sha12>, the list the ref package pins');
     let add = await mapPool(plan.add, READ_CONCURRENCY, ({ ref, expectedDigest }) => packFacts(reader, ref, deps, expectedDigest));
@@ -442,13 +472,7 @@ async function promoteIn(plan, deps) {
       'sources.json': layerBytes(sourcesLayer({ registry, root, previous: live?.sources ?? null, fetched: plan.fetched })),
       'coverage.json': layerBytes(coverage ?? live?.coverage ?? EMPTY_COVERAGE),
     };
-    const packs = Object.values(root.datasets).reduce((a, l) => a + l.length, 0);
-    out(`built root_seq ${root.root_seq} as_of ${root.as_of ?? 'none'} created ${root.created} previous ${root.previous ?? 'none'} psl ${root.psl} psl_live ${root.psl_live.length} packs ${packs}`);
-    const missing = await missingPacks(reader, root, deps);
-    if (missing.length > 0) throw new Fault(`the next root names ${missing.length} pack(s) GHCR does not hold, so latest is left as it is: ${missing.join('; ')}`);
-    const result = await publish({ root, layers, expected: live?.digest ?? null, live: live?.root ?? null }, ctx);
-    for (const line of result.lines) out(line);
-    return result.code;
+    return await publishPromotion(root, layers, live, ctx);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -476,7 +500,7 @@ async function run(argv, deps) {
     err(`promote: ${e.message}\n${USAGE}`);
     return EXIT.usage;
   }
-  if (plan.fixture !== null) {
+  if (plan.fixture !== null && plan.fixture !== undefined) {
     const { runFixture } = await import('./fixture.mjs');
     return runFixture(plan.fixture, main, { out, err });
   }
@@ -496,6 +520,7 @@ async function run(argv, deps) {
   try {
     if (!env.GITHUB_ACTOR) throw new UsageError('GITHUB_ACTOR is not set: the login is the workflow actor');
     if (!env.REGISTRY_TOKEN) throw new UsageError("REGISTRY_TOKEN is not set: give the job's own GITHUB_TOKEN through env");
+    if (plan.rdns !== undefined) checkRdnsWriter(env);
     return await promoteIn(plan, full);
   } catch (e) {
     if (e instanceof UsageError) {

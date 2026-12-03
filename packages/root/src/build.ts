@@ -44,6 +44,7 @@ import {
   type ROOT_FIELDS,
   ROOT_FORMAT,
   ROOT_TIERS,
+  type RdnsDump,
   type RootJson,
   type RootTier,
   rankOf,
@@ -282,6 +283,7 @@ export interface BuildInput {
   readonly live: LiveRoot | null;
   readonly add?: readonly NewPack[];
   readonly replace?: readonly Replacement[];
+  readonly addRdns?: RdnsDump;
   // The sha256 of the PSL pinned at promotion (the ref package's psl-<sha12>).
   readonly psl: string;
   // The time of the promotion, YYYY-MM-DDTHH:MM:SSZ: the root's `created`.
@@ -308,6 +310,7 @@ function assemble(
   gaps: Readonly<Record<string, readonly string[]>>,
   lists: Map<string, PackEntry[]>,
   withdrawn: readonly Withdrawn[],
+  rdns: readonly RdnsDump[],
 ): RootJson {
   if (typeof psl !== "string" || !HEX64.test(psl)) throw new RootError("psl", `the pinned PSL ${JSON.stringify(psl)} is not 64 lowercase hex digits`);
   const ms = nowMs(now);
@@ -317,7 +320,7 @@ function assemble(
     if (list.length > 0) datasets[ds] = [...list].sort(comparePacks);
   }
   const d = derive(datasets);
-  const root: Record<(typeof ROOT_FIELDS)[number], unknown> = {
+  const root: Record<(typeof ROOT_FIELDS)[number], unknown> & Pick<RootJson, "dumps"> = {
     format: ROOT_FORMAT,
     root_seq: seq,
     as_of: d.as_of,
@@ -331,6 +334,7 @@ function assemble(
     counts: d.counts,
     datasets,
     withdrawn: carryWithdrawn(withdrawn, ms),
+    ...(rdns.length === 0 ? {} : { dumps: { rdns: clone(rdns) } }),
   };
   return validateRoot(root);
 }
@@ -433,7 +437,14 @@ export function buildRoot(input: BuildInput): RootJson {
     put(r.new);
   }
   for (const np of input.add ?? []) put(np);
-  const root = assemble(live === null ? 1 : live.root.root_seq + 1, live?.digest ?? null, input.psl, input.now, input.gaps ?? live?.root.gaps ?? {}, lists, live?.root.withdrawn ?? []);
+  const rdns = [...(live?.root.dumps?.rdns ?? [])];
+  if (input.addRdns !== undefined) {
+    const dump = input.addRdns;
+    if (withdrawn.has(dump.manifest)) throw new RootError("withdrawn", `archive ${dump.tag} (${dump.manifest}) was withdrawn by a rollback`);
+    if (!rdns.some((held) => held.tag === dump.tag && held.manifest === dump.manifest && held.sha256 === dump.sha256)) rdns.push(dump);
+    rdns.sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+  }
+  const root = assemble(live === null ? 1 : live.root.root_seq + 1, live?.digest ?? null, input.psl, input.now, input.gaps ?? live?.root.gaps ?? {}, lists, live?.root.withdrawn ?? [], rdns);
   if (live !== null) checkForward(live.root, root);
   return root;
 }
@@ -450,7 +461,7 @@ export interface RollbackInput {
   readonly now: string;
 }
 
-const manifestsOf = (root: RootJson): string[] => Object.values(root.datasets).flatMap((packs) => packs.map((p) => p.manifest));
+const manifestsOf = (root: RootJson): string[] => [...Object.values(root.datasets).flatMap((packs) => packs.map((p) => p.manifest)), ...(root.dumps?.rdns ?? []).map((dump) => dump.manifest)];
 
 // A rollback is a new root: root_seq the live one plus 1, previous the live
 // digest, and the datasets and gaps of the target, an older root. It never
@@ -484,6 +495,7 @@ export function rollbackRoot(input: RollbackInput): RootJson {
     target.gaps,
     listsOf(target),
     [...withdrawn].map(([manifest, at]) => ({ manifest, at })),
+    target.dumps?.rdns ?? [],
   );
   checkForward(live.root, root, { rollback: true });
   return root;

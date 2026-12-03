@@ -28,14 +28,17 @@ const steps = job.steps;
 const step = (name) => steps.find((s) => s.name === name);
 const INPUTS = ['add', 'replace', 'psl', 'rollback_to', 'gap', 'expected_root'];
 
-test('root-promote: called and dispatched with the same six string inputs and the boolean partial, default false, in the group root-writer with queue: max and no cancel', () => {
+test('root-promote: both triggers share pack inputs and root-writer; direct dispatch also takes an archive pin', () => {
   for (const trigger of ['workflow_call', 'workflow_dispatch']) {
-    assert.deepEqual(Object.keys(wf.on[trigger].inputs), [...INPUTS, 'partial'], trigger);
+    const extra = trigger === 'workflow_dispatch' ? ['add_rdns'] : [];
+    assert.deepEqual(Object.keys(wf.on[trigger].inputs), [...extra, ...INPUTS, 'partial'], trigger);
     for (const i of INPUTS) assert.deepEqual([wf.on[trigger].inputs[i].type, wf.on[trigger].inputs[i].required, wf.on[trigger].inputs[i].default], ['string', false, ''], `${trigger}.${i}`);
     const p = wf.on[trigger].inputs.partial;
     assert.deepEqual([p.type, p.required, p.default], ['boolean', false, false], `${trigger}.partial`);
   }
-  assert.deepEqual(wf.on.workflow_call.inputs, wf.on.workflow_dispatch.inputs, 'the two triggers take the same inputs');
+  const { add_rdns: rdns, ...dispatch } = wf.on.workflow_dispatch.inputs;
+  assert.deepEqual(wf.on.workflow_call.inputs, dispatch);
+  assert.deepEqual([rdns.type, rdns.required, rdns.default], ['string', false, '']);
   assert.deepEqual(Object.keys(wf.on).sort(), ['workflow_call', 'workflow_dispatch']);
   assert.equal(wf.on.workflow_call.secrets, undefined);
   assert.deepEqual(wf.permissions, {});
@@ -67,6 +70,7 @@ test('root-promote: only the move step holds the token; the links and oras come 
     ROLLBACK_TO: '${{ inputs.rollback_to }}',
     GAP: '${{ inputs.gap }}',
     EXPECTED_ROOT: '${{ inputs.expected_root }}',
+    ADD_RDNS: '${{ inputs.add_rdns }}',
     PARTIAL: '${{ inputs.partial }}',
   });
   assert.doesNotMatch(move.run, /REGISTRY_TOKEN/);
@@ -184,6 +188,14 @@ test('root-promote: partial true passes --partial last, false passes nothing, an
   }
 });
 
+test('root-promote: direct archive dispatch passes one opaque pin and the live root guard', { skip: BASH === null ? 'no bash on this machine' : false }, (t) => {
+  const archive = `thc-rdns.202608@sha256:${'a'.repeat(64)}`;
+  const root = `sha256:${'b'.repeat(64)}`;
+  const r = runMove(t, { ADD_RDNS: archive, EXPECTED_ROOT: root });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.calls, [['scripts/root/promote.mjs', '--expect-root', root, '--add-rdns', archive]]);
+});
+
 test('root-promote: rollback_to runs rollback.mjs, alone; with another input it runs nothing and fails', { skip: BASH === null ? 'no bash on this machine' : false }, (t) => {
   const r = runMove(t, { ROLLBACK_TO: 'r-20261029t091000z' });
   assert.equal(r.status, 0, r.stderr);
@@ -194,13 +206,14 @@ test('root-promote: rollback_to runs rollback.mjs, alone; with another input it 
     { PSL: 'psl-1f96bae40adf' },
     { GAP: 'thc-ct=2026-10-04' },
     { EXPECTED_ROOT: `sha256:${'a'.repeat(64)}` },
+    { ADD_RDNS: `thc-rdns.202608@sha256:${'a'.repeat(64)}` },
     { PARTIAL: 'true' },
   ]) {
     const bad = runMove(t, { ROLLBACK_TO: 'r-20261029t091000z', ...extra });
     assert.equal(bad.status, 2, JSON.stringify(extra));
     assert.deepEqual(bad.calls, []);
     assert.equal(bad.output, 'rc=2\n');
-    assert.match(bad.stdout, /::error::rollback_to takes no add, replace, psl, gap, expected_root or partial/);
+    assert.match(bad.stdout, /::error::rollback_to takes no add, replace, psl, gap, expected_root, add_rdns or partial/);
   }
 });
 

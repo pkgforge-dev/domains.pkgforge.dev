@@ -43,7 +43,7 @@ export type { NamedPack } from "./chain.ts";
 export { packNamed, packSpanning, segmentOfDay, spansDay } from "./chain.ts";
 export type { RootErrorCode } from "./errors.ts";
 export { RootError } from "./errors.ts";
-export type { Blob, DatasetCount, Derived, PackEntry, RootJson, RootTier, Span, TimeCopy, ValidateOptions, Withdrawn } from "./root.ts";
+export type { Blob, DatasetCount, Derived, PackEntry, RdnsDump, RootJson, RootTier, Span, TimeCopy, ValidateOptions, Withdrawn } from "./root.ts";
 export {
   canonical,
   carryWithdrawn,
@@ -57,6 +57,7 @@ export {
   PACK_FIELDS,
   PACK_OPTIONAL_FIELDS,
   QUARANTINE_FIELD,
+  RDNS_MONTH_TAG,
   ROOT_FIELDS,
   ROOT_FORMAT,
   ROOT_TIERS,
