@@ -699,6 +699,39 @@ test("reader: a whole blob from byte 0 may come as a 200 of exactly that length"
   );
 });
 
+test("reader: a partial response must have a safe total greater than its inclusive end, or an unknown total", async () => {
+  for (const [header, size] of [
+    ["bytes 5-7/8", 8],
+    [`bytes 5-7/${Number.MAX_SAFE_INTEGER}`, Number.MAX_SAFE_INTEGER],
+    ["bytes 5-7/*", null],
+  ] as const) {
+    const bytes = blobBytes(5, 8);
+    const reader = ghcrReader({ userAgent: UA, fetcher: async () => new Response(bytes.slice(), { status: 206, headers: { "content-range": header } }) });
+    const result = await reader.readRange(REPO, BLOB, 5, 8);
+    assert.equal(result.size, size, header);
+    assert.deepEqual(result.bytes, bytes, header);
+  }
+
+  for (const header of ["bytes 5-7/7", "bytes 5-7/6", "bytes 5-7/0", "bytes 5-7/8.5", `bytes 5-7/${Number.MAX_SAFE_INTEGER + 1}`, `bytes 5-${Number.MAX_SAFE_INTEGER + 1}/*`, "bytes 7-5/*"]) {
+    let canceled = false;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          controller.enqueue(blobBytes(5, 8));
+          controller.close();
+        },
+        cancel() {
+          canceled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const reader = ghcrReader({ userAgent: UA, fetcher: async () => new Response(body, { status: 206, headers: { "content-range": header } }) });
+    await refusal(reader.readRange(REPO, BLOB, 5, 8), "integrity", /Content-Range/);
+    assert.equal(canceled, true, header);
+  }
+});
+
 test("reader: a range that is empty, negative, not whole or over the cap is refused before any request", async () => {
   await run(
     () => undefined,

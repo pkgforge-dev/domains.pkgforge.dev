@@ -842,6 +842,9 @@ Design A is `docs/research/2026-10-27-design-a.md`. Design B is `docs/research/2
   - The PSL tag is `psl-1f96bae40adf`, not the fixture's `0232f4df0831`: the live list's VERSION and COMMIT lines changed after 2026-10-27, and its rules did not (the Prove re-run of 05:00Z found it).
   - The gate's three parts held (the suites; the GHCR artifacts read anonymously above; the three lenses and the verification).
 
+- **Correction 2026-12-03 (GHCR partial response length):** The byte-range reader now requires ordered, safely representable positions and a numeric total strictly above the inclusive final position. A `*` total still represents an unknown length. A refused header cancels the body and reports an integrity error. The reader still checks the exact positions requested and the count of bytes received. [RFC 9110 §14.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.4)
+  - **Local proof:** On Node v26.13.0, the new reader regression initially exited 1 because it accepted `bytes 5-7/7`. After the correction, `node --test packages/ghcr/test/reader.test.ts packages/ghcr/test/timer.test.ts packages/ghcr/test/layout.test.ts packages/ghcr/test/surface.test.ts` exited 0 with 73 tests. The fixture accepted valid totals and `*`, refused invalid and unsafe numbers, and observed cancellation before reading the refused body.
+
 ## DOM-020 — The root manifest and its forward-only promotion
 
 - **Status:** done

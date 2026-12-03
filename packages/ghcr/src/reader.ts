@@ -553,7 +553,13 @@ export function signedExpiry(url: URL): number | null {
 function contentRange(v: string | null): { start: number; end: number; total: number | null } | null {
   const m = /^bytes (\d+)-(\d+)\/(\d+|\*)$/.exec((v ?? "").trim());
   if (!m) return null;
-  return { start: Number(m[1]), end: Number(m[2]), total: m[3] === "*" ? null : Number(m[3]) };
+  const start = Number(m[1]);
+  const end = Number(m[2]);
+  const total = m[3] === "*" ? null : Number(m[3]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) return null;
+  // RFC 9110 section 14.4: the last position is inclusive, and `*` means unknown length.
+  if (total !== null && (!Number.isSafeInteger(total) || total <= end)) return null;
+  return { start, end, total };
 }
 
 // ---------------------------------------------------------------- the reader
@@ -789,10 +795,11 @@ export function ghcrReader(options: ReaderOptions): GhcrReader {
       return { bytes, size: want };
     }
     if (res.status !== 206) throw await statusError(res, what, who);
-    const cr = contentRange(res.headers.get("content-range"));
+    const header = res.headers.get("content-range");
+    const cr = contentRange(header);
     if (cr === null || cr.start !== start || cr.end !== end - 1) {
       await discard(res);
-      throw new GhcrError("integrity", `${what}: the 206 answer's Content-Range is ${JSON.stringify(res.headers.get("content-range"))}, not bytes ${start}-${end - 1}`, 206);
+      throw new GhcrError("integrity", `${what}: the 206 answer's Content-Range is ${JSON.stringify(header)}, not bytes ${start}-${end - 1} with a valid total`, 206);
     }
     const bytes = await readCapped(res, want, d.timeoutMs, signal);
     if (bytes === null) throw new GhcrError("integrity", `${what}: the body is longer than the ${want} bytes asked for`, 206);
