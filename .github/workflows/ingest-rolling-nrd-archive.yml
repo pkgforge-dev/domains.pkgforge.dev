@@ -1,0 +1,85 @@
+# DOM-028: retain one exact Cenk or HaGeZi rolling list in raw OBS.
+name: Archive a pinned rolling NRD list
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: One closed source path or rolling band
+        required: true
+        type: choice
+        options: [cenk-10, hagezi-7, hagezi-14-8]
+      commit:
+        description: Full path-specific Git commit in lowercase hex
+        required: true
+        type: string
+      blob:
+        description: Full Git blob ID in lowercase hex
+        required: true
+        type: string
+      bytes:
+        description: Exact source blob length in bytes
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ingest-rolling-nrd-archive
+  queue: max
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  LC_ALL: C
+  ARCHIVE_TARGET: ${{ inputs.target }}
+  ARCHIVE_COMMIT: ${{ inputs.commit }}
+  ARCHIVE_BLOB: ${{ inputs.blob }}
+  ARCHIVE_BYTES: ${{ inputs.bytes }}
+
+jobs:
+  ingest:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Link the workspace packages
+        timeout-minutes: 3
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Stage and verify the exact source text
+        timeout-minutes: 4
+        run: |
+          node scripts/ingest/rolling-nrd-archive.mjs stage --target "$ARCHIVE_TARGET" \
+            --commit "$ARCHIVE_COMMIT" --blob "$ARCHIVE_BLOB" --bytes "$ARCHIVE_BYTES" \
+            --out "$RUNNER_TEMP/rolling-nrd-archive"
+
+      - name: Install oras
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          scripts/install-oras "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Publish to OBS and verify anonymous archive readback
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/ingest/rolling-nrd-archive.mjs publish --target "$ARCHIVE_TARGET" \
+            --commit "$ARCHIVE_COMMIT" --blob "$ARCHIVE_BLOB" --bytes "$ARCHIVE_BYTES" \
+            --stage "$RUNNER_TEMP/rolling-nrd-archive"
