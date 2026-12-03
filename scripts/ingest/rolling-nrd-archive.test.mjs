@@ -185,6 +185,53 @@ test('bad pins, path history drift and changed Contents stop before the raw requ
     assert.deepEqual(await readdir(tmp), []);
   }));
 
+test('failed HTTP responses identify the origin stage and report only bounded rate metadata', () =>
+  inTmp(async (tmp) => {
+    const f = fixture();
+    const urls = [f.history, f.contents, f.pin.url];
+    const marker = 'do-not-echo';
+    const cases = [
+      [
+        0,
+        403,
+        { 'x-ratelimit-limit': '60', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1796288400' },
+        'the pinned origin commit path history returned HTTP 403 (GitHub API primary rate limit exhausted, x-ratelimit-limit=60, x-ratelimit-remaining=0, x-ratelimit-reset=1796288400)',
+      ],
+      [
+        1,
+        403,
+        { 'x-ratelimit-limit': '9'.repeat(13), 'x-ratelimit-remaining': '12', 'x-ratelimit-reset': `9, ${marker}`, 'retry-after': marker },
+        'the pinned origin exact Contents returned HTTP 403 (x-ratelimit-remaining=12)',
+      ],
+      [2, 429, { 'x-ratelimit-remaining': '0', 'retry-after': '30' }, 'the pinned origin raw body returned HTTP 429 (retry-after=30)'],
+      [2, 404, { 'retry-after': '30' }, 'the pinned origin raw body returned HTTP 404'],
+    ];
+    for (const [index, [stageIndex, status, headers, message]] of cases.entries()) {
+      let cancelled = false;
+      const body = new ReadableStream(
+        {
+          pull(controller) {
+            controller.enqueue(Buffer.from(marker));
+            controller.close();
+          },
+          cancel() {
+            cancelled = true;
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      const response = new Response(body, { status, statusText: marker, headers: { ...headers, authorization: marker, location: `https://${marker}.invalid/` } });
+      const seen = [];
+      const result = await stage(f, join(tmp, String(index)), { seen, overrides: new Map([[urls[stageIndex], response]]) });
+      assert.equal(result.code, 1, result.text);
+      assert.deepEqual(result.out, []);
+      assert.deepEqual(result.err, [message]);
+      assert.deepEqual(seen, urls.slice(0, stageIndex + 1));
+      assert.equal(cancelled, true);
+    }
+    assert.deepEqual(await readdir(tmp), []);
+  }));
+
 test('partial content, compressed transport, size drift and bounded metadata or headers never leave a stage', () =>
   inTmp(async (tmp) => {
     const f = fixture();

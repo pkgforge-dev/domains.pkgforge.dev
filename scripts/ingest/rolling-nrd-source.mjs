@@ -12,6 +12,7 @@ const DEADLINE_MS = 120_000;
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const GIT_ID = /^[0-9a-f]{40}$/;
 const COUNT = /^[1-9][0-9]*$/;
+const RATE_VALUE = /^(?:0|[1-9][0-9]{0,11})$/;
 const TEXT_CONTROL = /[\x00-\x1f\x7f-\x9f\ufeff]/u;
 const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 
@@ -188,11 +189,25 @@ function boundedHeaders(response) {
   if (encoding !== null && encoding !== 'identity') throw fault('the origin did not serve identity encoding');
 }
 
-async function request(fetch, url, signal, accept, consume) {
+function statusFault(stage, { headers, status }) {
+  const message = `the pinned origin ${stage} returned HTTP ${status}`;
+  if (status !== 403 && status !== 429) return fault(message);
+  const githubApi = stage !== 'raw body';
+  const names = githubApi ? ['x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset', 'retry-after'] : ['retry-after'];
+  const details = [];
+  if (githubApi && headers.get('x-ratelimit-remaining') === '0') details.push('GitHub API primary rate limit exhausted');
+  for (const name of names) {
+    const value = headers.get(name);
+    if (value !== null && RATE_VALUE.test(value)) details.push(`${name}=${value}`);
+  }
+  return fault(details.length === 0 ? message : `${message} (${details.join(', ')})`);
+}
+
+async function request(fetch, stage, url, signal, accept, consume) {
   const response = await fetch(url, { redirect: 'error', signal, headers: { accept, 'accept-encoding': 'identity', 'user-agent': USER_AGENT } });
   try {
     boundedHeaders(response);
-    if (response.status !== 200) throw fault(`the pinned origin returned HTTP ${response.status}`);
+    if (response.status !== 200) throw statusFault(stage, response);
     if (response.body === null || response.redirected || (response.url && response.url !== url)) throw fault('the pinned origin did not return a direct body');
     return await consume(response);
   } catch (error) {
@@ -202,8 +217,8 @@ async function request(fetch, url, signal, accept, consume) {
   }
 }
 
-async function metadata(fetch, url, signal, accept) {
-  return request(fetch, url, signal, accept, async ({ body, headers }) => {
+async function metadata(fetch, stage, url, signal, accept) {
+  return request(fetch, stage, url, signal, accept, async ({ body, headers }) => {
     const length = headers.get('content-length');
     if (length !== null && (!COUNT.test(length) || Number(length) > METADATA_LIMIT)) throw fault('origin metadata exceeds its byte limit');
     const bytes = Buffer.alloc(METADATA_LIMIT);
@@ -250,14 +265,14 @@ export function receiptOf(pin, inspection, commitAt, capturedAt, headers) {
 
 export async function captureOrigin(pin, write, { fetch = globalThis.fetch, now = Date.now, signal = AbortSignal.timeout(DEADLINE_MS) } = {}) {
   const repo = `${API}/repos/${pin.repo}`;
-  const history = await metadata(fetch, `${repo}/commits?sha=${pin.commit}&path=${encodeURIComponent(pin.path)}&per_page=1`, signal, 'application/vnd.github+json');
+  const history = await metadata(fetch, 'commit path history', `${repo}/commits?sha=${pin.commit}&path=${encodeURIComponent(pin.path)}&per_page=1`, signal, 'application/vnd.github+json');
   if (!Array.isArray(history) || history.length !== 1 || history[0]?.sha !== pin.commit) throw fault('the supplied commit is not the latest path commit at that revision');
   const commitAt = history[0]?.commit?.committer?.date;
   utc(commitAt);
-  const file = await metadata(fetch, `${repo}/contents/${pin.path}?ref=${pin.commit}`, signal, 'application/vnd.github.object+json');
+  const file = await metadata(fetch, 'exact Contents', `${repo}/contents/${pin.path}?ref=${pin.commit}`, signal, 'application/vnd.github.object+json');
   if (file?.type !== 'file' || file.path !== pin.path || file.sha !== pin.blob || file.size !== pin.bytes || file.download_url !== pin.url)
     throw fault('the pinned Contents path, commit, blob or length differs');
-  return request(fetch, pin.url, signal, 'text/plain', async ({ body, headers }) => {
+  return request(fetch, 'raw body', pin.url, signal, 'text/plain', async ({ body, headers }) => {
     if (headers.get('content-length') !== String(pin.bytes) || headers.has('content-range')) throw fault('the raw HTTP length does not match the full pinned object');
     const transport = { etag: httpValue(headers.get('etag')), lastModified: httpValue(headers.get('last-modified')), httpExpires: httpValue(headers.get('expires')) };
     const inspection = await inspectRaw(body, pin, write);

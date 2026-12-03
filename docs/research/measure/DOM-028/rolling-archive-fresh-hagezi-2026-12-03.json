@@ -1,0 +1,70 @@
+{
+  "run": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47068545679",
+  "workflowCommit": "744a7393ad212198224de671b426c7a15362b861",
+  "pins": {
+    "target": "hagezi-7",
+    "commit": "2c740a85afe3466cfc99171e0dc6dbfb967487c1",
+    "blob": "6f7d0c8886c18a69895213a73925e9998407670f",
+    "bytes": 39960031,
+    "rawSha256": "f623674d1a429e912949318b3cef81ae3e0a9b7eff95758bff3f6f8e7497076f"
+  },
+  "attempts": [
+    {
+      "attempt": 1,
+      "job": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47068545679/job/144121765931",
+      "jobCompletedAt": "2026-12-03T08:40:10Z",
+      "jobLogZipSha256": "8cf2a6743f33a0e7b4d3162ceb63fe231d09e12ad24528d17f9351bcdee360d0",
+      "stageError": "the pinned origin returned HTTP 403",
+      "publishStep": "skipped"
+    },
+    {
+      "attempt": 2,
+      "job": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47068545679/job/144122594065",
+      "jobCompletedAt": "2026-12-03T08:42:03Z",
+      "jobLogZipSha256": "7d3e14a03b88f989cd0071be194c7175830c54c0ef2ca39aea45b6e9bf676c76",
+      "stageCapturedAt": "2026-12-03T08:41:46.039Z",
+      "receiptSha256WithoutLineTerminator": "109b88bb349c517d39fb1c38d1b323a056deec92fd3013dac8f5e6770622b071"
+    },
+    {
+      "attempt": 3,
+      "job": "https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47068545679/job/144124222551",
+      "jobCompletedAt": "2026-12-03T08:44:58Z",
+      "jobLogZipSha256": "fc9dc106a1d49aa7aa4f81f10846388c21af15497f484169e098dfbccc0f1f8b",
+      "stageCapturedAt": "2026-12-03T08:44:47.464Z",
+      "receiptSha256WithoutLineTerminator": "109b88bb349c517d39fb1c38d1b323a056deec92fd3013dac8f5e6770622b071"
+    }
+  ],
+  "anonymousPathHistory": {
+    "url": "https://api.github.com/repos/hagezi/nrd/commits?sha=2c740a85afe3466cfc99171e0dc6dbfb967487c1&path=domains%2Fnrd7.txt&per_page=1",
+    "firstResponse": { "status": 403, "limit": 60, "remaining": 0, "resetEpochSeconds": 1796288207 },
+    "nextResponse": { "status": 200, "limit": 60, "remaining": 55, "resetEpochSeconds": 1796290786 },
+    "scope": "These headers measure the separate anonymous requests. The hosted stage log does not establish its failing endpoint or cause."
+  },
+  "anonymousVerification": {
+    "node": "v26.13.0",
+    "command": "node scripts/ingest/rolling-nrd-archive.mjs verify --target hagezi-7 --commit 2c740a85afe3466cfc99171e0dc6dbfb967487c1 --blob 6f7d0c8886c18a69895213a73925e9998407670f --bytes 39960031 --raw-sha256 f623674d1a429e912949318b3cef81ae3e0a9b7eff95758bff3f6f8e7497076f --manifest sha256:7f1e01fbabe1862a0fb6a7ebd4eec812404addb9d656a2a8120b8d9c34c77da3",
+    "exitCode": 0,
+    "receiptSha256WithoutLineTerminator": "109b88bb349c517d39fb1c38d1b323a056deec92fd3013dac8f5e6770622b071",
+    "publisherRows": 2422820,
+    "publishedAt": "2026-12-03T06:58:00Z",
+    "publisherExpiresAt": "2026-12-03T14:58:00Z",
+    "expiredAtFirstCapture": false,
+    "firstCapturedAt": "2026-12-03T08:41:46.039Z",
+    "tag": "raw-hagezi-7-2c740a85afe3466cfc99171e0dc6dbfb967487c1-f623674d1a429e912949318b3cef81ae3e0a9b7eff95758bff3f6f8e7497076f",
+    "manifest": "sha256:7f1e01fbabe1862a0fb6a7ebd4eec812404addb9d656a2a8120b8d9c34c77da3",
+    "scope": "The independent anonymous verifier checked the complete archived raw layer and the immutable manifest. Both successful hosted publish steps returned the same receipt bytes, excluding log prefixes and the line terminator."
+  },
+  "deployedAfterReplay": {
+    "observedUtc": "2026-12-03T08:52:30.5628604+00:00",
+    "healthUrl": "https://domains.pkgforge.dev/healthz",
+    "healthHttpStatus": 200,
+    "workerBuild": "43280f97307b",
+    "rootUrl": "https://domains.pkgforge.dev/v1/index/latest",
+    "rootHttpStatus": 200,
+    "rootSeq": 1523,
+    "rootManifest": "sha256:2d4fc33544819f18ed21265c933147344c40e62b8718a99ed5c72ab199f9f3d8",
+    "anonymousRootJsonSha256": "1ae143a789da3381fefb0c65dfae6dc795dca08cd5d64fd8c0e434f0e48ae58b",
+    "datasets": ["domains", "feed", "names"],
+    "freshArchiveTagOrManifestInRoot": false
+  }
+}
