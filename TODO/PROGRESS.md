@@ -21,7 +21,7 @@ the only one.
 | candidate gate | 2026-11-27T08:41:43Z, exit 0 on `61ae27216cc4`, 2,226 tests passed, 3 Windows skips, 199 files |
 | reconciled gate | `npm run gate`, with Node v26.13.0 and the rebased lockfile. The exact passing tree is in `.tmp/gate-passes.jsonl`. |
 
-**63 items. 25 open, 8 partial, 0 blocked, 30 done.**
+**63 items. 25 open, 7 partial, 0 blocked, 31 done.**
 
 ## What this session did
 
@@ -73,6 +73,7 @@ the only one.
 - Verified all 37,046,639,482 B of the published September archive anonymously against nine ordered chunk digests. The same-plan rerun produced a byte-identical receipt and all ten tags matched their pinned manifests. The two full readback reports are recorded for root admission (DOM-042). [September publication](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053252735/attempts/1) and [rerun](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47053252735/attempts/2).
 - Added bounded one-shot release discovery and registered `thc-rdns` as an unmasked source. A single anonymous listing returned the August, September and October CSV coordinates. October has listing and HEAD evidence (DOM-042).
 - Admitted the August and September raw archives in consecutive live roots, sequences 1561 and 1562. Anonymous GHCR reads verified both catalog additions and unchanged indexed datasets. The deployed Worker served both root pointers (DOM-042). [August promotion](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47251210122/job/144767106744) and [September promotion](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47251843136/job/144769305331).
+- Verified the static `thc-rdns` source row in root 1574, read through the deployed Worker pointer and anonymous GHCR. The root carried both archives, and indexed reverse DNS remains DOM-043 (DOM-042). [Ingest live promotion](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47281823453/job/144883130255).
 
 ## What is in progress
 
@@ -84,7 +85,6 @@ the only one.
 | DOM-028 | publisher day evidence tied to the exact WhoisDS payload and rolling indexed evidence |
 | DOM-036 | source-backed event-time ownership or verified late repair, sustained hosted drain, verify and upload costs, recovery, and root and public provenance proof before lane activation |
 | DOM-037 | checkpoint consistency, closed source windows and cursor ownership, partner generation and restart, hosted drain, and root and public proof before lane activation |
-| DOM-042 | live proof of the static source registry row |
 
 DOM-046 is open and waits on DOM-047 and DOM-058 (ruling 10).
 
@@ -96,7 +96,7 @@ DOM-046 is open and waits on DOM-047 and DOM-058 (ruling 10).
 4. For DOM-027, root 1334 admitted the exact index prefix, and the first two ordinary runs proved the cursor and public admission through November 24. The current-basis ledger repair included the admitted ISC lineage. Reconcile the affected exact feeds with DOM-029. The DOM-028 raw archive and same-digest resume passed. Continue with indexed day attribution and rolling-source evidence. DOM-012 supplies the publication measurements.
 5. The Worker and the first routes: DOM-030 and DOM-031 are done. DOM-032 and DOM-033 follow. Then the watchdogs and the coverage table: DOM-034, DOM-035. Then run the operator checkpoint (`.com.np`, `.com` and `co.uk` windows from 1 h to 7 d through `https://domains.pkgforge.dev/v1/new`), record it in DOM-032 and continue (ruling 16).
 6. Names: DOM-036, DOM-037, DOM-038, DOM-039, DOM-040, DOM-041.
-7. THC's monthly database and the reverse routes: DOM-042, DOM-043, DOM-044, DOM-045.
+7. THC's monthly database and the reverse routes: DOM-043, DOM-044, DOM-045.
 8. Authority sources and validation: DOM-047, DOM-048, DOM-049, DOM-050, DOM-051, DOM-052.
 9. Hardening: DOM-053, DOM-054, DOM-055, DOM-056, DOM-057, DOM-058. Then DOM-046, the CNAME source, from what DOM-047 and DOM-058 found (ruling 10).
 10. The root documents and the consumer contract: DOM-059, DOM-060. They stay last (ruling 26).
