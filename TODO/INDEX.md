@@ -79,8 +79,9 @@ record guard refuses an order that lists an entry before an open dependency.
    checkpoint: queries for `.com.np`, `.com` and `co.uk` over windows of 1 h to
    7 d. The package feed reader bounds row selection and decoded block
    retention ahead of the route (DOM-032). Local fixtures verify the single-key
-   lifetime lookup and singleton registration receipts ahead of publication
-   and route integration.
+   lifetime lookup, singleton registration receipts and the evidence reference.
+   An exact historical row has same-root feed and lifetime proof. Publication
+   and route integration remain due.
    The R2 cache (DOM-031) is an optimisation and does not block the
    checkpoint. The watchdogs (DOM-034) and the coverage table (DOM-035) keep it
    honest. The two THC backfill windows and the guarded November 28 ledger

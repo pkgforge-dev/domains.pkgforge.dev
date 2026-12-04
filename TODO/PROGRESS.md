@@ -67,8 +67,10 @@ the only one.
 - Verified the offline lifetime shard and selected-index validation with staged domains packs (DOM-032). Publication binding, broader coverage and build capacity remain due.
 - Verified the unmounted single-key lifetime lookup against a local GHCR fixture (DOM-032). The lookup checks the terminal block or the empty part before returning absence. Production publication and the deployed route proof remain due.
 - Verified offline singleton registration receipts over real hour, exact day and ranged week packs (DOM-032). The observer mutation regression and five independent checks passed. Production approval lineage and historical coverage remain due.
+- Independently reviewed the offline query evidence reference (DOM-032). It rejects duplicate decoded OCI members and binds the prospective root's feed and lifetime metadata in fixtures. The route remains unmounted.
 - Independently checked one lifetime shard built for a single key range from six complete archives pinned by anonymous root 1522 (DOM-032). The sample verifies the local merge and records acquisition and build costs for those inputs.
 - Verified a 24-index sample from anonymous root 1522 and the complete one-key lifetime interval for `aaa.nic` from its four THC candidate packs (DOM-032).
+- Independently verified one paired historical feed and lifetime row from anonymous root 1284 (DOM-032). Original producer approval and broader coverage remain due.
 - Prepared and checked a correction to the shared CLI parser. DOM-013 records the local tests. Release verification remains due.
 - Restored the main checkout's local `core.worktree` after inherited Git settings redirected three test fixtures. The fixtures now isolate their Git subprocesses. DOM-013 records the three disposable-parent failures before the fix and the passing Windows runs after it.
 - Built the read-only first pass for the THC monthly archive. Loopback and independent fixtures verified the pinned read, resume, gzip and CSV checks and exact chunk planning. A September metadata check established the current primary CDN and release validators (DOM-042).
