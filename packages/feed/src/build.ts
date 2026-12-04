@@ -73,25 +73,49 @@ export interface BuildContext {
   readonly table: SourceTable;
   // The span of the pack: one UTC day for buildFeedDay, one UTC hour for buildFeedHour.
   readonly window: Window;
+  // The event and window used to compute the verdict, and a copy of the row.
+  // All three are frozen snapshots when the check is enabled.
+  readonly checkEvent?: (this: void, event: DomainEvent, row: FeedRecord, window: Window) => void;
+}
+
+function snapshotFacts({ certAges, rdapCreated }: EventFacts): EventFacts {
+  return Object.freeze({
+    ...(certAges === undefined ? {} : { certAges: Object.freeze(certAges.map(({ bit, seconds }) => Object.freeze({ bit, seconds }))) }),
+    ...(rdapCreated === undefined ? {} : { rdapCreated: Object.freeze(rdapCreated.map(({ bit, date }) => Object.freeze({ bit, date }))) }),
+  });
+}
+
+function snapshotEvent({ key, flags, sources, evidence, facts }: DomainEvent): DomainEvent {
+  return Object.freeze({
+    key,
+    flags,
+    sources: Object.freeze(sources.map(({ bit, first, last }) => Object.freeze({ bit, first, last }))),
+    evidence: Object.freeze(evidence.map(({ tier, basis, source, at, confidence }) => Object.freeze({ tier, basis, source, at, confidence }))),
+    ...(facts === undefined ? {} : { facts: snapshotFacts(facts) }),
+  });
 }
 
 // The feed row of one domain record.
 export function feedRowOf(event: DomainEvent, context: BuildContext, provisional: boolean): FeedRecord {
   const window = checkWindow(context.window, "the span of the pack");
-  const first = firstSeen(event, context.table.precision);
+  const checkEvent = context.checkEvent;
+  const record = checkEvent === undefined ? event : snapshotEvent(event);
+  const first = firstSeen(record, context.table.precision);
   if (first.at < window.t0 || first.at >= window.t1)
-    throw new FeedError("window", `the domain ${JSON.stringify(event.key.slice(0, 80))} has first_seen ${first.at}, outside the span [${window.t0}, ${window.t1}) of its pack`);
-  const ctx: ConfidenceContext = { table: context.table, window, facts: event.facts };
-  const c = confidenceOf(event.sources, event.evidence, ctx);
-  return {
-    key: event.key,
-    flags: event.flags,
+    throw new FeedError("window", `the domain ${JSON.stringify(record.key.slice(0, 80))} has first_seen ${first.at}, outside the span [${window.t0}, ${window.t1}) of its pack`);
+  const ctx: ConfidenceContext = { table: context.table, window, facts: record.facts };
+  const c = confidenceOf(record.sources, record.evidence, ctx);
+  const row = {
+    key: record.key,
+    flags: record.flags,
     firstSeen: first.at,
-    sources: event.sources.map((s) => s.bit),
+    sources: record.sources.map((s) => s.bit),
     basis: c.basis,
     confidence: c.oiLevel,
     feedFlags: (provisional ? FEED_PROVISIONAL : 0) | c.feedFlags,
   };
+  checkEvent?.(record, Object.freeze({ ...row, sources: Object.freeze([...row.sources]) }), Object.freeze(window));
+  return row;
 }
 
 function checkAligned(window: Window, length: number, what: string): Window {

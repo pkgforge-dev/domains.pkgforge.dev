@@ -66,6 +66,7 @@ the only one.
 - Built and independently reviewed the unmounted hour and exact-day verdict-input join (DOM-032). The root manifest pins the source descriptor. The packed fixture verifies ordered progress under a shared feed and enrichment budget. Production lineage, lifetime observations and deployed route proof remain due.
 - Verified the offline lifetime shard and selected-index validation with staged domains packs (DOM-032). Publication binding, broader coverage and build capacity remain due.
 - Verified the unmounted single-key lifetime lookup against a local GHCR fixture (DOM-032). The lookup checks the terminal block or the empty part before returning absence. Production publication and the deployed route proof remain due.
+- Verified offline singleton registration receipts over real hour, exact day and ranged week packs (DOM-032). The observer mutation regression and five independent checks passed. Production approval lineage and historical coverage remain due.
 - Independently checked one lifetime shard built for a single key range from six complete archives pinned by anonymous root 1522 (DOM-032). The sample verifies the local merge and records acquisition and build costs for those inputs.
 - Verified a 24-index sample from anonymous root 1522 and the complete one-key lifetime interval for `aaa.nic` from its four THC candidate packs (DOM-032).
 - Prepared and checked a correction to the shared CLI parser. DOM-013 records the local tests. Release verification remains due.

@@ -47,7 +47,7 @@
 //
 // It imports nothing from `node:` and is type-checked as Worker code
 // (tsconfig.worker.json); no test runs it in workerd.
-import { buildFeedHour, type DomainEvent, type EventFacts, type FeedPack, type SourceRowLike, sourceTable, writeFeedPack } from "@domains/feed";
+import { type BuildContext, buildFeedHour, type DomainEvent, type EventFacts, type FeedPack, type SourceRowLike, sourceTable, writeFeedPack } from "@domains/feed";
 import { repoOf, tierTag } from "@domains/ghcr";
 import { BloomFilter, HashDelta, ProvisionalFilter } from "@domains/ledger";
 import {
@@ -244,6 +244,7 @@ export function membershipOf(filterBytes: Uint8Array, deltaBytes: Uint8Array, ho
 
 export interface HourOptions {
   readonly registry: readonly SourceRowLike[];
+  readonly checkEvent?: BuildContext["checkEvent"];
   readonly hour: Hour;
   readonly compress: Compress;
   readonly sink: PackSink;
@@ -289,7 +290,7 @@ export async function buildHour(readers: readonly PackReader<DomainRecord>[], me
     }
   }
   async function* counted() {
-    for await (const row of buildFeedHour(records(), membership, { table, window: { t0: options.hour.t0, t1: options.hour.t1 } })) {
+    for await (const row of buildFeedHour(records(), membership, { table, window: { t0: options.hour.t0, t1: options.hour.t1 }, checkEvent: options.checkEvent })) {
       rows += 1;
       yield row;
     }

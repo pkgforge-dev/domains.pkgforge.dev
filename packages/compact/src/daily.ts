@@ -50,7 +50,7 @@
 //
 // It imports nothing from `node:` and is type-checked as Worker code
 // (tsconfig.worker.json); no test runs it in workerd.
-import { buildFeedDay, type CarryStats, type DomainEvent, type EventFacts, type FeedPack, newCarryStats, type SourceRowLike, sourceTable, writeFeedPack } from "@domains/feed";
+import { type BuildContext, buildFeedDay, type CarryStats, type DomainEvent, type EventFacts, type FeedPack, newCarryStats, type SourceRowLike, sourceTable, writeFeedPack } from "@domains/feed";
 import { ledgerFilterTag, tierTag } from "@domains/ghcr";
 import { BloomFilter, buildFilter, type ExactStats, exactNew, HashDelta, newExactStats, ProvisionalFilter } from "@domains/ledger";
 import { fromKey } from "@domains/names";
@@ -213,6 +213,7 @@ export class SummaryCounter {
 
 export interface DayInput {
   readonly day: Day;
+  readonly checkEvent?: BuildContext["checkEvent"];
   // A new scan of the day's domain records in key order, each call: the
   // domains day pack, or the merge of its unquarantined inputs.
   readonly records: () => AsyncIterable<DomainRecord>;
@@ -261,7 +262,13 @@ export async function buildDay(input: DayInput): Promise<BuiltDay> {
     }
   }
   async function* counted(): AsyncGenerator<FeedRecord> {
-    const built = buildFeedDay(factsOf === undefined ? input.records() : events(), keys, { table, window, ...(input.carry === undefined ? {} : { carry: input.carry }), carryStats: carry });
+    const built = buildFeedDay(factsOf === undefined ? input.records() : events(), keys, {
+      table,
+      window,
+      ...(input.carry === undefined ? {} : { carry: input.carry }),
+      carryStats: carry,
+      checkEvent: input.checkEvent,
+    });
     for await (const row of built) {
       counter.add(row);
       rows += 1;
