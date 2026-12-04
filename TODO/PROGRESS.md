@@ -62,6 +62,7 @@ the only one.
 - Bounded row selection and decoded block retention in the package feed reader. Node and workerd fixtures verified page results and the focused Node tests verified range reads and block budgets (DOM-032).
 - Verified UTC window and pinned suffix parsing in Node and workerd (DOM-032).
 - Built and independently reviewed the unmounted hour and exact-day verdict-input join (DOM-032). The root manifest pins the source descriptor. The packed fixture verifies ordered progress under a shared feed and enrichment budget. Production lineage, lifetime observations and deployed route proof remain due.
+- Verified the offline lifetime shard with synthetic domains packs (DOM-032). Production coverage, the shard directory and build capacity remain due.
 - Prepared and checked a correction to the shared CLI parser. DOM-013 records the local tests. Release verification remains due.
 - Restored the main checkout's local `core.worktree` after inherited Git settings redirected three test fixtures. The fixtures now isolate their Git subprocesses. DOM-013 records the three disposable-parent failures before the fix and the passing Windows runs after it.
 - Built the read-only first pass for the THC monthly archive. Loopback and independent fixtures verified the pinned read, resume, gzip and CSV checks and exact chunk planning. A September metadata check established the current primary CDN and release validators (DOM-042).

@@ -44,7 +44,7 @@ import {
   PART_HEADER_BYTES,
   packedLimit,
 } from "./format.ts";
-import { type BlockEntry, encodeIdx, type PartEntry } from "./idx.ts";
+import { type BlockEntry, encodeIdx, idxBlockBytes, idxHeadBytes, type PartEntry } from "./idx.ts";
 import { Sha256 } from "./sha256.ts";
 
 // Compresses one raw block with the codec byte `codec`.
@@ -66,6 +66,9 @@ export interface WriterOptions<R> {
   readonly blockCodec?: number;
   readonly partLimit?: number;
   readonly pageEntries?: number;
+  // Serialized index and entire pack limits. Refusals leave the sink staged.
+  readonly maxIndexBytes?: number;
+  readonly maxBytes?: number;
 }
 
 export interface PackSummary {
@@ -104,6 +107,8 @@ export class PackWriter<R> {
   readonly #blockCodec: number;
   readonly #partLimit: number;
   readonly #pageEntries: number;
+  readonly #maxIndexBytes: number;
+  readonly #maxBytes: number;
   readonly #raw = new ByteWriter(64 * 1024);
   readonly #sha = new Sha256();
   readonly #entries: BlockEntry[] = [];
@@ -115,6 +120,8 @@ export class PackWriter<R> {
   #prevKey: string | null = null;
   #records = 0;
   #rawBytes = 0;
+  #indexEntriesBytes = 0;
+  #partBytes = 0;
   #keyMin: string | null = null;
   #state: "open" | "busy" | "failed" | "finished" = "open";
 
@@ -132,6 +139,8 @@ export class PackWriter<R> {
     if (CODEC_FORMATS[this.#blockCodec] === undefined) throw new PackError("codec", `blockCodec ${this.#blockCodec} is not 1 (deflate-raw) or 2 (gzip)`);
     this.#partLimit = wholeIn(options.partLimit ?? DEFAULT_PART_LIMIT, PART_HEADER_BYTES + 1, MAX_SAFE, "partLimit");
     this.#pageEntries = wholeIn(options.pageEntries ?? DEFAULT_PAGE_ENTRIES, 1, MAX_PAGE_ENTRIES, "pageEntries");
+    this.#maxIndexBytes = wholeIn(options.maxIndexBytes ?? MAX_SAFE, 1, MAX_SAFE, "maxIndexBytes");
+    this.#maxBytes = wholeIn(options.maxBytes ?? MAX_SAFE, 1, MAX_SAFE, "maxBytes");
   }
 
   // Runs one step, then leaves the writer in `after`; a throw leaves it failed
@@ -178,32 +187,45 @@ export class PackWriter<R> {
     });
   }
 
+  #checkBytes(entries: number, parts: number, partBytes: number, maxKeyBytes: number): void {
+    const idxBytes = idxHeadBytes(parts, this.#keyMin?.length ?? 0, maxKeyBytes) + entries;
+    if (idxBytes > this.#maxIndexBytes) throw new PackError("span", `index needs at least ${idxBytes} bytes, above its ${this.#maxIndexBytes} byte limit`);
+    if (partBytes > this.#maxBytes - idxBytes) throw new PackError("span", `pack needs at least ${partBytes + idxBytes} bytes, above its ${this.#maxBytes} byte limit`);
+  }
+
   async #startPart(): Promise<void> {
     const part = this.#parts.length;
     if (part >= MAX_PARTS) throw new PackError("span", `a pack holds at most ${MAX_PARTS} parts`);
     const firstBlock = this.#entries.length;
     this.#parts.push({ bytes: PART_HEADER_BYTES, firstBlock, blocks: 0 });
+    this.#partBytes += PART_HEADER_BYTES;
     await this.#sink.write(part, encodePartHeader({ dataset: this.#codec.id, recordsPerBlock: this.#perBlock, part, codec: this.#blockCodec }));
   }
 
-  async #flush(): Promise<void> {
+  async #flush(last = false): Promise<void> {
+    const block = this.#entries.length;
+    const entries = this.#indexEntriesBytes + idxBlockBytes(this.#blockKey, block % this.#pageEntries === 0);
+    // Before the last record is known its upper key bound takes at least one
+    // byte. It may be shorter than this block's last key, so use the lower
+    // bound while streaming and the exact size when finishing.
+    const maxKeyBytes = last ? (this.#prevKey?.length ?? 0) : 1;
+    const previous = this.#parts.at(-1);
+    this.#checkBytes(entries, Math.max(1, this.#parts.length), this.#partBytes + (previous === undefined ? PART_HEADER_BYTES : 0), maxKeyBytes);
     const raw = this.#raw.take();
     const crc = crc32(raw);
     this.#sha.update(raw);
     const packed = await this.#compress(this.#blockCodec, raw);
     if (!(packed instanceof Uint8Array) || packed.length < 1 || packed.length > packedLimit(raw.length))
       throw usage(`compress gave ${packed instanceof Uint8Array ? packed.length : "no"} B for block ${this.#entries.length} of ${raw.length} raw bytes, not 1 to ${packedLimit(raw.length)}`);
-    if (this.#parts.length === 0) await this.#startPart();
-    let part = this.#parts[this.#parts.length - 1];
-    if (part.bytes + packed.length > this.#partLimit && part.blocks > 0) {
-      await this.#startPart();
-      part = this.#parts[this.#parts.length - 1];
-    }
-    // The one guard of the part limit: an empty part that cannot take the block.
-    if (part.bytes + packed.length > this.#partLimit)
-      throw new PackError("span", `block ${this.#entries.length} is ${packed.length} B and does not fit in a part of at most ${this.#partLimit} B with its ${PART_HEADER_BYTES} B header`);
+    const startsPart = previous === undefined || (previous.blocks > 0 && previous.bytes + packed.length > this.#partLimit);
+    const offset = startsPart ? PART_HEADER_BYTES : previous.bytes;
+    if (offset + packed.length > this.#partLimit)
+      throw new PackError("span", `block ${block} is ${packed.length} B and does not fit in a part of at most ${this.#partLimit} B with its ${PART_HEADER_BYTES} B header`);
+    this.#checkBytes(entries, this.#parts.length + Number(startsPart), this.#partBytes + packed.length + (startsPart ? PART_HEADER_BYTES : 0), maxKeyBytes);
+    if (startsPart) await this.#startPart();
+    const part = this.#parts[this.#parts.length - 1];
     const entry: BlockEntry = {
-      index: this.#entries.length,
+      index: block,
       key: this.#blockKey,
       part: this.#parts.length - 1,
       offset: part.bytes,
@@ -216,6 +238,8 @@ export class PackWriter<R> {
     part.bytes += packed.length;
     part.blocks += 1;
     this.#entries.push(entry);
+    this.#indexEntriesBytes = entries;
+    this.#partBytes += packed.length;
     this.#rawBytes += raw.length;
     this.#raw.reset();
     this.#inBlock = 0;
@@ -225,8 +249,10 @@ export class PackWriter<R> {
 
   finish(): Promise<PackSummary> {
     return this.#step(async () => {
-      if (this.#inBlock > 0) await this.#flush();
-      if (this.#parts.length === 0) await this.#startPart();
+      if (this.#inBlock > 0) await this.#flush(true);
+      const needsPart = this.#parts.length === 0;
+      this.#checkBytes(this.#indexEntriesBytes, Math.max(1, this.#parts.length), this.#partBytes + (needsPart ? PART_HEADER_BYTES : 0), this.#prevKey?.length ?? 0);
+      if (needsPart) await this.#startPart();
       const parts = this.#parts.map((p) => ({ ...p }));
       const idx = encodeIdx({
         dataset: this.#codec.id,
@@ -239,7 +265,7 @@ export class PackWriter<R> {
         keyMax: this.#prevKey,
         entries: this.#entries,
       });
-      const partBytes = parts.reduce((sum, p) => sum + p.bytes, 0);
+      const partBytes = this.#partBytes;
       const summary: PackSummary = {
         dataset: this.#codec.id,
         codec: this.#blockCodec,
@@ -276,7 +302,7 @@ export class MemorySink implements PackSink {
   write(part: number, bytes: Uint8Array): void {
     if (part !== this.#parts.length - 1 && part !== this.#parts.length) throw usage(`part ${part} written after part ${this.#parts.length - 1}`);
     if (part === this.#parts.length) this.#parts.push([]);
-    this.#parts[part].push(bytes.slice());
+    this.#parts[part].push(new Uint8Array(bytes));
   }
 
   // Each part as one array.

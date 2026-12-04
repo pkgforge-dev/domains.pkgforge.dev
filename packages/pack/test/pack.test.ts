@@ -582,3 +582,38 @@ test("pack write: a block whose keys pass 16 MiB is refused, whatever the codec 
     keys,
   );
 });
+
+test("writer limits account for page keys, part rollover and the final upper key", async () => {
+  const records = [name(`a${"x".repeat(175)}`), name("b"), name("c")];
+  const layout = { codec: NAMES_CODEC, recordsPerBlock: 1, pageEntries: 1 };
+  const flat = await writeMem(records, layout);
+  const partLimit = 16 + Math.max(...flat.summary.entries.map((entry) => entry.packed));
+  const plain = await writeMem(records, { ...layout, partLimit });
+  assert.ok(plain.parts.length > 1);
+  // The first key is long enough that its one-block index has a longer
+  // upper bound than the entire pack. Use the final key at finish.
+  const first = await writeMem(records.slice(0, 1), { ...layout, partLimit });
+  assert.ok(first.summary.idx.length > plain.summary.idx.length);
+  const exact = await writeMem(records, { ...layout, partLimit, maxIndexBytes: plain.summary.idx.length, maxBytes: plain.summary.bytes });
+  assert.deepEqual(exact, plain);
+
+  const firstTwo = await writeMem(records.slice(0, 2), { ...layout, partLimit });
+  assert.equal(firstTwo.parts.length, 2);
+  const written: number[] = [];
+  const writer = new PackWriter({
+    ...layout,
+    partLimit,
+    maxBytes: firstTwo.summary.bytes - 1,
+    compress: nodeCompress,
+    sink: { write: (part) => void written.push(part) },
+  });
+  await writer.add(records[0]);
+  await assert.rejects(writer.add(records[1]), /pack needs at least .* bytes, above/);
+  assert.deepEqual(written, [0, 0]);
+
+  const empty = await writeMem([], layout);
+  const emptyWrites: number[] = [];
+  const tooSmall = new PackWriter({ ...layout, maxIndexBytes: empty.summary.idx.length - 1, compress: nodeCompress, sink: { write: (part) => void emptyWrites.push(part) } });
+  await assert.rejects(tooSmall.finish(), /index needs at least .* bytes, above/);
+  assert.deepEqual(emptyWrites, []);
+});

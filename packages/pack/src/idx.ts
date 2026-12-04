@@ -32,8 +32,11 @@ import { type ByteSource, bytesSource, readExact } from "./source.ts";
 export const IDX_HEADER_BYTES = 64;
 export const PART_ENTRY_BYTES = 16;
 const HEAD_CRC_AT = 60;
+const KEY_LENGTH_BYTES = 2;
+const ENTRY_FIXED_BYTES = KEY_LENGTH_BYTES + 2 + 8 + 4 + 4 + 2 + 4;
+const PAGE_REF_FIXED_BYTES = KEY_LENGTH_BYTES + 8 + 4 + 4;
 // The smallest second-level entry: a 1-byte key and the fixed fields.
-const MIN_ENTRY_BYTES = 2 + 1 + 2 + 8 + 4 + 4 + 2 + 4;
+const MIN_ENTRY_BYTES = 1 + ENTRY_FIXED_BYTES;
 // The bytes open() reads first: one read holds the head of a pack of about
 // 1,400 pages (90,000 blocks); a larger head costs one more read.
 export const DEFAULT_HEAD_READ = 65_536;
@@ -115,6 +118,17 @@ export function headCrc(head: Uint8Array, headBytes: number): number {
 
 // ---- writing
 
+// The index head without its page references. Each bound has a length field.
+export function idxHeadBytes(parts: number, minKeyBytes: number, maxKeyBytes: number): number {
+  return IDX_HEADER_BYTES + PART_ENTRY_BYTES * parts + 2 * KEY_LENGTH_BYTES + minKeyBytes + maxKeyBytes;
+}
+
+// A block always writes an entry and also writes a page reference when first
+// on its second-level page. Both store the full key.
+export function idxBlockBytes(key: string, firstInPage: boolean): number {
+  return ENTRY_FIXED_BYTES + key.length + (firstInPage ? PAGE_REF_FIXED_BYTES + key.length : 0);
+}
+
 function encodeEntry(out: ByteWriter, e: BlockEntry): void {
   out.key16(e.key);
   out.u16(e.part);
@@ -142,7 +156,7 @@ export function encodeIdx(content: IdxContent): Uint8Array<ArrayBuffer> {
     top.u32(crc32(bytes));
     second.bytes(bytes);
   }
-  const head = new ByteWriter(IDX_HEADER_BYTES + PART_ENTRY_BYTES * content.parts.length + top.length + 8);
+  const head = new ByteWriter(idxHeadBytes(content.parts.length, content.keyMin?.length ?? 0, content.keyMax?.length ?? 0) + top.length);
   head.latin1(IDX_MAGIC);
   head.u8(VERSION);
   head.u8(content.dataset);
@@ -229,7 +243,7 @@ function checkHeader(h: IdxHeader, bytes: Uint8Array): void {
 // and the second level.
 export function parseHead(bytes: Uint8Array, size: number | null = null): IdxHead {
   const header = readHeader(bytes);
-  const least = IDX_HEADER_BYTES + PART_ENTRY_BYTES * header.parts + 4;
+  const least = idxHeadBytes(header.parts, 0, 0);
   if (header.headBytes < least) throw fail("head", `a head of ${header.headBytes} B cannot hold ${header.parts} parts and the key bounds`);
   if (bytes.length < header.headBytes) throw fail("head", `the head is ${header.headBytes} B and ${bytes.length} B were given`);
   if (size !== null && header.headBytes + header.secondBytes !== size)
