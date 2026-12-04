@@ -200,7 +200,12 @@ export async function verifyLifetimeShardIndex(shard: LifetimeShard, bytes: Uint
   if (!whole(shard.idx.size, IDX_HEADER_BYTES, MAX_IDX_BYTES) || bytes.byteLength !== shard.idx.size) refuse("the lifetime shard index has an invalid size or disagrees with its receipt");
   const held = new Uint8Array(bytes);
   if ((await sha256Digest(held)) !== shard.idx.digest) refuse("the lifetime shard index has a different digest from its receipt");
-  const index = readIdx(held);
+  return checkLifetimeShardIndex(shard, held);
+}
+
+// openPack has already verified these same bytes against the shard's blob pin.
+export function checkLifetimeShardIndex(shard: LifetimeShard, verifiedBytes: Uint8Array): Idx {
+  const index = readIdx(verifiedBytes);
   const { header, keyMin, keyMax } = index.head;
   if (header.dataset !== DOMAINS_CODEC.id || header.records !== shard.count || keyMin !== shard.key_min || keyMax !== shard.key_max) {
     refuse("the lifetime shard index dataset, count or bounds disagree with its receipt");

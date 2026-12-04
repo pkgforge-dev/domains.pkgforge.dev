@@ -43,6 +43,7 @@ export const MAX_IDX_BYTES = 1024 * 1024;
 // The checks a block fails when its entry holds the wrong bytes of the right
 // length (packages/pack reader.ts readBlock).
 const BYTE_FAULTS: ReadonlySet<string> = new Set(["inflate", "crc"]);
+const RECORD_FAULTS: ReadonlySet<string> = new Set(["count", "order", "record"]);
 
 export interface BlobRef {
   readonly digest: string;
@@ -63,6 +64,8 @@ export interface OpenOptions {
   readonly maxRawBlockBytes?: number;
   // Charges one logical block before any tier read, including a failed read.
   readonly onBlock?: () => void;
+  // A dataset-specific check of the whole, digest-verified index before it is kept.
+  readonly checkIndex?: (bytes: Uint8Array) => void | Promise<void>;
 }
 
 interface BlockReads {
@@ -82,6 +85,16 @@ class WorkerPackReader<R> extends PackReader<R> {
   }
 
   override async readBlock(entry: BlockEntry): Promise<Uint8Array<ArrayBuffer>> {
+    return this.#readChecked(entry, (raw) => raw);
+  }
+
+  // A reader that checks decoded records can defer cache acceptance until all
+  // of its checks have passed, with the same single logical block charge.
+  async checkedRecords<T>(entry: BlockEntry, check: (records: readonly R[]) => T): Promise<T> {
+    return this.#readChecked(entry, (raw) => check(this.decodeBlock(raw, entry)), RECORD_FAULTS);
+  }
+
+  async #readChecked<T>(entry: BlockEntry, check: (raw: Uint8Array<ArrayBuffer>) => T, recordFaults?: ReadonlySet<string>): Promise<T> {
     const b = this.#blocks;
     b.onBlock?.();
     // One block operation can never reuse another operation's candidate,
@@ -99,12 +112,12 @@ class WorkerPackReader<R> extends PackReader<R> {
       };
       const reader = new PackReader(this.index, parts, this.codec, this.maxRawBlockBytes);
       try {
-        const raw = await reader.readBlock(entry);
+        const result = await check(await reader.readBlock(entry));
         if (attempt.read !== undefined) b.accept(attempt.read);
-        return raw;
+        return result;
       } catch (err) {
         const rejected = attempt.read;
-        if (rejected === undefined || !(err instanceof PackError) || !BYTE_FAULTS.has(err.code)) throw err;
+        if (rejected === undefined || !(err instanceof PackError) || !(BYTE_FAULTS.has(err.code) || recordFaults?.has(err.code))) throw err;
         const why = `block ${entry.index} fails its check: ${err.message}`;
         if (rejected.tier === "cache") b.cache.refused(rejected.name, why);
         else if (rejected.tier === "r2") b.cache.r2?.refused("blk", why);
@@ -115,7 +128,7 @@ class WorkerPackReader<R> extends PackReader<R> {
   }
 }
 
-export async function openPack(g: GhcrReader, cache: ApiCache, pack: PackBlobs, reads: PackRead[], options: OpenOptions = {}): Promise<PackReader<PackRecord>> {
+export async function openPack(g: GhcrReader, cache: ApiCache, pack: PackBlobs, reads: PackRead[], options: OpenOptions = {}): Promise<WorkerPackReader<PackRecord>> {
   const bound = options.maxRawBlockBytes ?? MAX_RAW_BLOCK_BYTES;
   if (!Number.isSafeInteger(bound) || bound < 1 || bound > MAX_RAW_BLOCK_BYTES) throw new PackError("usage", `maxRawBlockBytes ${bound} is not 1 to ${MAX_RAW_BLOCK_BYTES}`);
   const size = pack.idx.size;
@@ -135,6 +148,7 @@ export async function openPack(g: GhcrReader, cache: ApiCache, pack: PackBlobs, 
   const h = base.index.header;
   if (h.recordsPerBlock > MAX_RECORDS_PER_BLOCK) throw new PackError("page", `the index of ${pack.tag} holds ${h.recordsPerBlock} records a block; this Worker reads at most ${MAX_RECORDS_PER_BLOCK}`);
   if (h.pageEntries > MAX_PAGE_ENTRIES) throw new PackError("page", `the index of ${pack.tag} holds ${h.pageEntries} entries a page; this Worker reads at most ${MAX_PAGE_ENTRIES}`);
+  if (options.checkIndex !== undefined) await options.checkIndex(idx.bytes);
   accept(idx);
   return new WorkerPackReader(base, { cache, part, accept, onBlock: options.onBlock });
 }

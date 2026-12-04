@@ -1,13 +1,30 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sha256Digest } from "@domains/ghcr";
-import { DEFAULT_PART_LIMIT, DOMAINS_CODEC, type DomainRecord, encodeIdx, MemorySink, NAMES_CODEC, PackReader, partsSource, readIdx, writePack } from "@domains/pack";
+import { DAY_SECONDS, secondsOf } from "@domains/ledger";
+import {
+  BASIS,
+  DEFAULT_PART_LIMIT,
+  DOMAINS_CODEC,
+  type DomainRecord,
+  encodeIdx,
+  encodePartHeader,
+  FEED_CODEC,
+  MemorySink,
+  NAMES_CODEC,
+  PackReader,
+  PART_HEADER_BYTES,
+  partsSource,
+  readIdx,
+  writePack,
+} from "@domains/pack";
 import { nodeCompress } from "@domains/pack/node";
 import { buildRoot, canonical, checkSourcesLayer, layerBytes, type NewPack, rollbackRoot, type RootJson, sourcesLayer } from "@domains/root";
+import { BLOB_HOST, type World } from "@domains/testkit";
 import { buildLifetimeShard } from "../../../packages/compact/src/lifetime.ts";
 import { pack, PSL_LIVE, PSL_OLD } from "../../../packages/root/test/helpers.ts";
 import { ApiCache } from "../src/cache.ts";
-import { readerOf } from "../src/ghcr.ts";
+import { bodyName, readerOf } from "../src/ghcr.ts";
 import {
   LIFETIME_DIRECTORY_FORMAT,
   LIFETIME_POLICY,
@@ -17,9 +34,10 @@ import {
   MAX_LIFETIME_DIRECTORY_BYTES,
   verifyLifetimeShardIndex,
 } from "../src/lifetime-directory.ts";
+import { readLifetime } from "../src/lifetime-read.ts";
 import { MAX_IDX_BYTES, MAX_PAGE_ENTRIES, MAX_RECORDS_PER_BLOCK } from "../src/pack.ts";
 import { headOf, LoadedRoot, ROOT_TYPE, rootOf } from "../src/root.ts";
-import { apiWorld } from "./helpers.ts";
+import { apiWorld, type Blobs, header } from "./helpers.ts";
 
 const start = "2026-10-26T00:00:00Z";
 const hour = "2026-10-26T01:00:00Z";
@@ -312,10 +330,13 @@ test("lifetime directory: selected shard index must agree with the receipt and r
 });
 
 async function bindIndex(root: LoadedRoot, doc: Awaited<ReturnType<typeof staged>>["doc"], idx: Uint8Array, part: Uint8Array) {
+  return (await directoryWithRightShard(root, doc, idx, part)).seek("com.z");
+}
+
+async function directoryWithRightShard(root: LoadedRoot, doc: Awaited<ReturnType<typeof staged>>["doc"], idx: Uint8Array, part: Uint8Array) {
   const { head } = readIdx(idx);
   const receipt = { ...doc.shards[2], idx: await pin(idx), part: await pin(part), count: head.header.records, key_min: head.keyMin, key_max: head.keyMax };
-  const checked = await validate(root, { ...doc, shards: [doc.shards[0], doc.shards[1], receipt] });
-  return checked.seek("com.z");
+  return validate(root, { ...doc, shards: [doc.shards[0], doc.shards[1], receipt] });
 }
 
 test("lifetime directory: digest-valid singleton index bounds must agree with the first and last starts", async (t) => {
@@ -409,6 +430,285 @@ test("lifetime directory: the selected root manifest must have one accepted sour
         assert.equal(missing.sources, null);
         await assert.rejects(LifetimeDirectory.verify(missing, good.pin, good.bytes), /no valid sources.json pin/);
       }
+    },
+  );
+});
+
+const lifetimeRepo = "pkgforge-dev/domains.pkgforge.dev/lifetime";
+
+function serveShard(w: World, blobs: Blobs, directory: LifetimeDirectory, key: string, layer: { idx: Uint8Array; part: Uint8Array }) {
+  const shard = directory.seek(key);
+  for (const [ref, bytes] of [
+    [shard.idx, layer.idx],
+    [shard.part, layer.part],
+  ] as const) {
+    w.blobs.set(`lifetime@${ref.digest}`, true);
+    blobs.set(ref.digest, bytes);
+  }
+  return shard;
+}
+
+function lifetimeTransport(w: World, directory: LifetimeDirectory) {
+  const pending: Promise<unknown>[] = [];
+  const cache = new ApiCache({ host: "domains.example.test", ray: "lifetime-test", waitUntil: (p) => pending.push(p), cache: w.cache });
+  return { g: readerOf(cache), cache, repo: lifetimeRepo, directory, pending };
+}
+
+function allowance(packs = 1, blocks = 1) {
+  const used = { packs: 0, blocks: 0 };
+  return {
+    used,
+    takePack() {
+      if (used.packs >= packs) return false;
+      used.packs += 1;
+      return true;
+    },
+    takeBlock() {
+      if (used.blocks >= blocks) return false;
+      used.blocks += 1;
+      return true;
+    },
+  };
+}
+
+function signedRanges(w: World, from: number) {
+  return w
+    .since(from)
+    .filter(({ url }) => url.startsWith(`${BLOB_HOST}/`))
+    .map(({ url, init }) => [new URL(url).pathname.split("/").at(-1), header(init, "range")]);
+}
+
+test("lifetime read: one selected shard retains its stored source units independently of feed verdict time", async () => {
+  const verdictTime = secondsOf(start);
+  const day = Math.floor(verdictTime / DAY_SECONDS);
+  const seen = {
+    ...early,
+    sources: [
+      { bit: 0, first: verdictTime - 60, last: verdictTime - 15 },
+      { bit: 1, first: day - 2, last: day - 2 },
+    ],
+  };
+  const extension = {
+    ...early,
+    sources: [
+      { bit: 0, first: verdictTime + 300, last: verdictTime + 600 },
+      { bit: 1, first: day + 1, last: day + 1 },
+    ],
+  };
+  const first = await packedInput(pack("domains", "d", start, { sources: ["oi-nrd", "thc-ct"] }), [seen]);
+  const second = await packedInput(pack("domains", "d", end, { sources: ["oi-nrd", "thc-ct"] }), [extension]);
+  const input = [first, second];
+  const root = await loaded(
+    buildRoot({ live: null, psl: PSL_LIVE, now: later, add: input.map(({ entry }) => entry) }),
+    registry.map((source) => (source.bit === 1 ? { ...source, precision: "day" } : source)),
+  );
+  const f = await staged(root, input);
+  const directory = await LifetimeDirectory.verify(root, f.pin, f.bytes);
+  const verdict = { key: seen.key, flags: 1, firstSeen: verdictTime, sources: [0], basis: 1 << BASIS["ct-first"], confidence: 0, feedFlags: 0 };
+  const sink = new MemorySink();
+  const feed = await writePack([verdict], { codec: FEED_CODEC, sink, compress: nodeCompress });
+  const feedReader = await PackReader.open(feed.idx, partsSource(sink.parts()), FEED_CODEC);
+  const readVerdict = await feedReader.get(seen.key);
+  assert.deepEqual(readVerdict, verdict);
+
+  await apiWorld(
+    () => undefined,
+    async (w, blobs) => {
+      // Only the selected shard's bytes exist in the registry fixture.
+      const shard = serveShard(w, blobs, directory, seen.key, f.layers[0]);
+      const options = lifetimeTransport(w, directory);
+      const budget = allowance();
+      const from = w.since(0).length;
+      const result = await readLifetime(seen.key, { ...options, budget });
+      assert.deepEqual(result, {
+        state: "found",
+        record: {
+          ...seen,
+          sources: [
+            { bit: 0, first: verdictTime - 60, last: verdictTime + 600 },
+            { bit: 1, first: day - 2, last: day + 1 },
+          ],
+        },
+        tiers: ["ghcr"],
+      });
+      assert.equal(readVerdict?.firstSeen, verdictTime);
+      assert.deepEqual(readVerdict?.sources, [0]);
+      assert.deepEqual(budget.used, { packs: 1, blocks: 1 });
+      assert.deepEqual(signedRanges(w, from), [
+        [shard.idx.digest, `bytes=0-${shard.idx.size - 1}`],
+        [shard.part.digest, `bytes=${PART_HEADER_BYTES}-${shard.part.size - 1}`],
+      ]);
+
+      await Promise.all(options.pending);
+      const warm = allowance();
+      const warmFrom = w.since(0).length;
+      assert.deepEqual(await readLifetime(seen.key, { ...options, budget: warm }), { ...result, tiers: ["cache"] });
+      assert.deepEqual(warm.used, { packs: 1, blocks: 1 });
+      assert.deepEqual(signedRanges(w, warmFrom), []);
+    },
+  );
+});
+
+test("lifetime read: an empty receipt needs the real digest-checked DPK1 header and costs zero data blocks", async () => {
+  const f = await fixture();
+  const root = await loaded(f.root);
+  const good = await staged(root, f.inputs);
+  const key = "com.b";
+  const directory = await LifetimeDirectory.verify(root, good.pin, good.bytes);
+  await apiWorld(
+    () => undefined,
+    async (w, blobs) => {
+      const empty = good.layers[1];
+      const shard = serveShard(w, blobs, directory, key, empty);
+      const options = lifetimeTransport(w, directory);
+      const exhausted = allowance(0, 0);
+      const from = w.since(0).length;
+      assert.deepEqual(await readLifetime(key, { ...options, budget: exhausted }), { state: "work-budget" });
+      assert.deepEqual(signedRanges(w, from), []);
+
+      const budget = allowance(1, 0);
+      assert.deepEqual(await readLifetime(key, { ...options, budget }), { state: "absent", tiers: ["ghcr"] });
+      assert.deepEqual(budget.used, { packs: 1, blocks: 0 });
+      assert.deepEqual(signedRanges(w, from), [
+        [shard.idx.digest, `bytes=0-${shard.idx.size - 1}`],
+        [shard.part.digest, `bytes=0-${PART_HEADER_BYTES - 1}`],
+      ]);
+
+      const wrongHeader = encodePartHeader({ dataset: NAMES_CODEC.id, codec: 1, recordsPerBlock: 1, part: 0 });
+      const wrongPart = await pin(wrongHeader);
+      const wrong = await validate(root, { ...good.doc, shards: good.doc.shards.map((slot, i) => (i === 1 ? { ...slot, part: wrongPart } : slot)) });
+      const wrongOptions = { ...options, directory: wrong };
+      assert.equal((await readLifetime(key, { ...wrongOptions, budget: allowance(1, 0) })).state, "unavailable", "a missing empty part cannot prove absence");
+      serveShard(w, blobs, wrong, key, { idx: empty.idx, part: wrongHeader });
+      const refused = await readLifetime(key, { ...wrongOptions, budget: allowance(1, 0) });
+      assert.equal(refused.state, "unavailable");
+      assert.match(refused.state === "unavailable" ? refused.cause.message : "", /header disagrees/);
+      await Promise.all(options.pending);
+      assert.equal(await options.cache.getBytes(bodyName(lifetimeRepo, wrongPart.digest, 0, PART_HEADER_BYTES)), null);
+    },
+  );
+});
+
+test("lifetime read: a negative beyond a multi-record tail charges and validates that block", async () => {
+  const f = await fixture();
+  const root = await loaded(f.root);
+  const { doc } = await staged(root, f.inputs);
+  const sink = new MemorySink();
+  const tail = keyRow("com.za", 1, 6);
+  const packed = await writePack([boundary, keyRow("com.ya", 1, 5), removed, tail], { codec: DOMAINS_CODEC, sink, compress: nodeCompress, recordsPerBlock: 2, pageEntries: 1 });
+  const part = sink.parts()[0];
+  const { head, entries } = readIdx(packed.idx);
+  const directory = await directoryWithRightShard(root, doc, packed.idx, part);
+  const falseMax = encodeIdx({ ...head.header, parts: head.parts, entries, keyMin: head.keyMin, keyMax: "com.z0" });
+  const forged = await directoryWithRightShard(root, doc, falseMax, part);
+  await verifyLifetimeShardIndex(forged.seek(tail.key), falseMax);
+  const below = await PackReader.open(falseMax, partsSource([part]), DOMAINS_CODEC);
+  assert.equal(await below.get(tail.key), null, "ordinary get trusts the smaller index maximum");
+
+  await apiWorld(
+    () => undefined,
+    async (w, blobs) => {
+      const key = "com.zz";
+      const shard = serveShard(w, blobs, directory, key, { idx: packed.idx, part });
+      const options = lifetimeTransport(w, directory);
+      const from = w.since(0).length;
+      const tooLittle = allowance(1, 0);
+      assert.deepEqual(await readLifetime(key, { ...options, budget: tooLittle }), { state: "work-budget" });
+      assert.deepEqual(tooLittle.used, { packs: 1, blocks: 0 });
+      assert.deepEqual(signedRanges(w, from), [[shard.idx.digest, `bytes=0-${shard.idx.size - 1}`]]);
+      await Promise.all(options.pending);
+
+      const tailEntry = entries[1];
+      const blockFrom = w.since(0).length;
+      const valid = allowance();
+      assert.deepEqual(await readLifetime(key, { ...options, budget: valid }), { state: "absent", tiers: ["cache", "ghcr"] });
+      assert.deepEqual(valid.used, { packs: 1, blocks: 1 });
+      assert.deepEqual(signedRanges(w, blockFrom), [[shard.part.digest, `bytes=${tailEntry.offset}-${tailEntry.offset + tailEntry.packed - 1}`]]);
+
+      serveShard(w, blobs, forged, tail.key, { idx: falseMax, part });
+      const damaged = allowance();
+      const refused = await readLifetime(tail.key, { ...options, directory: forged, budget: damaged });
+      assert.equal(refused.state, "unavailable");
+      assert.match(refused.state === "unavailable" ? refused.cause.message : "", /tail ends at a different key/);
+      assert.deepEqual(damaged.used, { packs: 1, blocks: 1 });
+    },
+  );
+});
+
+test("lifetime read: a corrupt cached range contributes no tier and takes one logical block across recovery", async () => {
+  const f = await fixture();
+  const root = await loaded(f.root);
+  const good = await staged(root, f.inputs);
+  const directory = await LifetimeDirectory.verify(root, good.pin, good.bytes);
+  await apiWorld(
+    () => undefined,
+    async (w, blobs) => {
+      const key = early.key;
+      const layer = good.layers[0];
+      const shard = serveShard(w, blobs, directory, key, layer);
+      const [{ offset, packed }] = readIdx(layer.idx).entries;
+      const options = lifetimeTransport(w, directory);
+      const name = bodyName(lifetimeRepo, shard.part.digest, offset, offset + packed);
+      const badBytes = new Uint8Array(packed).fill(255);
+      options.cache.putBytes(name, badBytes);
+      await Promise.all(options.pending);
+      const budget = allowance();
+      assert.deepEqual(await readLifetime(key, { ...options, budget }), { state: "found", record: early, tiers: ["ghcr"] });
+      assert.deepEqual(budget.used, { packs: 1, blocks: 1 });
+      await Promise.all(options.pending);
+      assert.deepEqual(await options.cache.getBytes(name), layer.part.slice(offset, offset + packed));
+    },
+  );
+});
+
+test("lifetime read: a digest-valid block cannot overlap the next indexed start", async () => {
+  const f = await fixture();
+  const root = await loaded(f.root);
+  const { doc } = await staged(root, f.inputs);
+  const sink = new MemorySink();
+  const packed = await writePack([boundary, keyRow("com.ya", 1, 5), removed, keyRow("com.za", 1, 6)], { codec: DOMAINS_CODEC, sink, compress: nodeCompress, recordsPerBlock: 2 });
+  const part = sink.parts()[0];
+  const { head, entries } = readIdx(packed.idx);
+  const overlapping = [entries[0], { ...entries[1], key: "com.ya" }];
+  const idx = encodeIdx({ ...head.header, parts: head.parts, entries: overlapping, keyMin: head.keyMin, keyMax: head.keyMax });
+  const directory = await directoryWithRightShard(root, doc, idx, part);
+  await verifyLifetimeShardIndex(directory.seek(boundary.key), idx);
+
+  await apiWorld(
+    () => undefined,
+    async (w, blobs) => {
+      const shard = serveShard(w, blobs, directory, boundary.key, { idx, part });
+      const options = lifetimeTransport(w, directory);
+      const budget = allowance();
+      const refused = await readLifetime(boundary.key, { ...options, budget });
+      assert.equal(refused.state, "unavailable");
+      assert.match(refused.state === "unavailable" ? refused.cause.message : "", /reaches the start of the next block/);
+      assert.deepEqual(budget.used, { packs: 1, blocks: 1 });
+      await Promise.all(options.pending);
+      const { offset, packed: length } = entries[0];
+      assert.equal(await options.cache.getBytes(bodyName(lifetimeRepo, shard.part.digest, offset, offset + length)), null);
+    },
+  );
+});
+
+test("lifetime read: a malformed interior key invalidates the selected block before any matched row is accepted", async () => {
+  const f = await fixture();
+  const root = await loaded(f.root);
+  const { doc } = await staged(root, f.inputs);
+  const sink = new MemorySink();
+  const rows = [boundary, keyRow("com.yA", 1, 5), removed];
+  const packed = await writePack(rows, { codec: DOMAINS_CODEC, sink, compress: nodeCompress, recordsPerBlock: 3 });
+  const part = sink.parts()[0];
+  const directory = await directoryWithRightShard(root, doc, packed.idx, part);
+  await verifyLifetimeShardIndex(directory.seek(boundary.key), packed.idx);
+
+  await apiWorld(
+    () => undefined,
+    async (w, blobs) => {
+      serveShard(w, blobs, directory, boundary.key, { idx: packed.idx, part });
+      const result = await readLifetime(boundary.key, { ...lifetimeTransport(w, directory), budget: allowance() });
+      assert.equal(result.state, "unavailable");
+      assert.match(result.state === "unavailable" ? result.cause.message : "", /invalid domains key/);
     },
   );
 });
