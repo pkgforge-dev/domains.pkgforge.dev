@@ -43,6 +43,7 @@ export const ROOT_REPO = repoOf("root");
 export const ROOT_TAG = "latest";
 export const ROOT_LAYER = "root.json";
 export const ROOT_TYPE = artifactType("root");
+const SOURCES_LAYER = "sources.json";
 // scripts/root/lib.mjs reads a root layer of up to 8 MiB; so does the Worker.
 export const ROOT_LAYER_MAX_BYTES = 8 * 1024 * 1024;
 
@@ -61,17 +62,31 @@ interface RootBody {
   validated: RootJson | null;
 }
 
+interface RootBlob {
+  readonly digest: string;
+  readonly size: number;
+}
+
+interface RootLayers {
+  readonly root: RootBlob;
+  readonly sources: RootBlob | null;
+}
+
 export class LoadedRoot {
   // The manifest digest of the root: what root:latest named.
   readonly digest: string;
-  readonly layer: { readonly digest: string; readonly size: number };
+  readonly layer: RootBlob;
+  // Optional for metadata callers. An evidence read needs one unique
+  // sources.json descriptor from the same manifest as root.json.
+  readonly sources: RootBlob | null;
   readonly head: RootHead;
   readonly createdMs: number;
   readonly #body: RootBody;
 
-  constructor(digest: string, layer: { digest: string; size: number }, head: RootHead, body: RootBody) {
+  constructor(digest: string, layer: RootBlob, head: RootHead, body: RootBody, sources: RootBlob | null = null) {
     this.digest = digest;
     this.layer = layer;
+    this.sources = sources;
     this.head = head;
     this.createdMs = Date.parse(head.created);
     this.#body = body;
@@ -133,7 +148,7 @@ export function headOf(json: unknown): RootHead {
   return { format: ROOT_FORMAT, root_seq: j.root_seq as number, as_of: j.as_of as string | null, created: j.created as string, previous: j.previous as string | null };
 }
 
-function checkRootBody(manifest: string, layer: LoadedRoot["layer"], body: ImmutableRead): LoadedRoot {
+function checkRootBody(manifest: string, layers: RootLayers, body: ImmutableRead): LoadedRoot {
   let json: unknown;
   try {
     json = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body.bytes));
@@ -141,7 +156,7 @@ function checkRootBody(manifest: string, layer: LoadedRoot["layer"], body: Immut
     refuse(`the layer ${ROOT_LAYER} of ${manifest} is not UTF-8 JSON`);
   }
   const head = headOf(json);
-  return new LoadedRoot(manifest, { digest: layer.digest, size: layer.size }, head, { json: json as Record<string, unknown>, validated: null });
+  return new LoadedRoot(manifest, layers.root, head, { json: json as Record<string, unknown>, validated: null }, layers.sources);
 }
 
 interface RootRead {
@@ -150,11 +165,11 @@ interface RootRead {
   readonly keepSignedUrl?: () => Promise<void>;
 }
 
-async function readRootBody(g: GhcrReader, cache: ApiCache, manifest: string, layer: LoadedRoot["layer"], signal: AbortSignal): Promise<RootRead> {
-  const { digest, size } = layer;
+async function readRootBody(g: GhcrReader, cache: ApiCache, manifest: string, layers: RootLayers, signal: AbortSignal): Promise<RootRead> {
+  const { digest, size } = layers.root;
   const name = bodyName(ROOT_REPO, digest, 0, size);
   const ref = { kind: "root", repo: ROOT_REPO, digest, start: 0, end: size } as const;
-  const checked = (body: ImmutableRead): RootRead => ({ body, root: checkRootBody(manifest, layer, body) });
+  const checked = (body: ImmutableRead): RootRead => ({ body, root: checkRootBody(manifest, layers, body) });
   const hit = await readCachedImmutable(cache, name, size, digest);
   signal.throwIfAborted();
   if (hit !== null) return checked({ bytes: hit, tier: "cache", name, ref });
@@ -234,7 +249,9 @@ async function readNew(g: GhcrReader, cache: ApiCache, reads: PackRead[], signal
   const layer = layers[0];
   if (layer === undefined || layers.length !== 1) refuse(`root:${ROOT_TAG} holds ${layers.length} layers titled ${ROOT_LAYER}, not 1`);
   if (layer.size < 1 || layer.size > ROOT_LAYER_MAX_BYTES) refuse(`the layer ${ROOT_LAYER} is ${layer.size} B; this Worker reads 1 to ${ROOT_LAYER_MAX_BYTES} B`);
-  return readRootBody(g, cache, m.digest, layer, signal);
+  const sourceLayers = (m.json.layers ?? []).filter((l) => l.annotations?.[TITLE] === SOURCES_LAYER);
+  const source = sourceLayers.length === 1 ? sourceLayers[0] : null;
+  return readRootBody(g, cache, m.digest, { root: { digest: layer.digest, size: layer.size }, sources: source === null ? null : { digest: source.digest, size: source.size } }, signal);
 }
 
 // A failure of GHCR, or a root this Worker refuses; anything else is the

@@ -5,10 +5,10 @@ the only one.
 
 ## State
 
-- **Tree:** `866d3b6` released the indexed ISC bridge and digest-pinned root additions. `8f11660` added the exact July 18 receipt. `6907a89` released the `expected_root` guard used by the ISC promotion. `43280f9` released the R2 root fallback change.
+- **Tree:** `fdefe987f5ab8218d0210ad1127edd011c568f38` added the request parser and bounded package reader for DOM-032. `866d3b6` released the indexed ISC bridge and digest-pinned root additions. `8f11660` added the exact July 18 receipt. `6907a89` released the `expected_root` guard used by the ISC promotion. `43280f9` released the R2 root fallback change.
 - **Session:** started 2026-11-27T07:59:17Z. This record includes the ISC raw archive and indexed prefix promotion, the two THC backfill windows and the R2 closure.
 - **Deployed:** Worker `domains-pkgforge-dev` version `f00944ae`, build `43280f97307b`, deployed 2026-11-28T13:07:13Z at 100% with Wrangler 4.156.1 and the existing private `CACHE` binding (DOM-031). The probe Worker and bucket remain for DOM-056. The `root`, `obs`, `state`, `names`, `feed`, `ref` and `probe` GHCR packages are public. THC run 46007734746 published the November 26 names and domains segments in root 1259. The September 12 canary published both OBS manifests. The first THC backfill window admitted both in root 1302. The manual ISC archive workflow registered on November 27 at 13:55:57Z and published 67 verified 2025 raw artifacts. The indexed ISC `feeds` lane has verified cursor state for activation.
-- **CI:** `ci.yml` runs the gate on each push to `main` (DOM-013). Hosted run [46124940846](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46124940846) passed on `43280f9`, tree `3aaea018313d`, with 2,322 Linux tests in 210 files and zero skips.
+- **CI:** `ci.yml` runs the gate on each push to `main` (DOM-013). The hosted gate passed on `fdefe98`. The gate for the deployed metadata build passed on `43280f9`, tree `3aaea018313d`, with 2,322 Linux tests in 210 files and zero skips. [Parser run 47254747835](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/47254747835), [metadata run 46124940846](https://github.com/pkgforge-dev/domains.pkgforge.dev/actions/runs/46124940846).
 
 ## Baseline
 
@@ -21,7 +21,7 @@ the only one.
 | candidate gate | 2026-11-27T08:41:43Z, exit 0 on `61ae27216cc4`, 2,226 tests passed, 3 Windows skips, 199 files |
 | reconciled gate | `npm run gate`, with Node v26.13.0 and the rebased lockfile. The exact passing tree is in `.tmp/gate-passes.jsonl`. |
 
-**63 items. 26 open, 7 partial, 0 blocked, 30 done.**
+**63 items. 25 open, 8 partial, 0 blocked, 30 done.**
 
 ## What this session did
 
@@ -60,7 +60,8 @@ the only one.
 - Verified the dormant tile raw reader against a sealed registry and an ORAS local layout. A local recovery command read both exact OBS partners and emitted a cursor-preserving proposal only when both linked to the verified raw manifest and index (DOM-037).
 - Verified three recorded CT tree heads against explicit Chrome log IDs, expected origins and RFC 6962 keys in Node and workerd. Tree consistency and source-window ownership remain open (DOM-037).
 - Bounded row selection and decoded block retention in the package feed reader. Node and workerd fixtures verified page results and the focused Node tests verified range reads and block budgets (DOM-032).
-- Verified UTC window and pinned suffix parsing in Node and workerd (DOM-032). Root-backed reads, route mounting and deployed proof remain due.
+- Verified UTC window and pinned suffix parsing in Node and workerd (DOM-032).
+- Built and independently reviewed the unmounted hour and exact-day verdict-input join (DOM-032). The root manifest pins the source descriptor. The packed fixture verifies ordered progress under a shared feed and enrichment budget. Production lineage, lifetime observations and deployed route proof remain due.
 - Prepared and checked a correction to the shared CLI parser. DOM-013 records the local tests. Release verification remains due.
 - Restored the main checkout's local `core.worktree` after inherited Git settings redirected three test fixtures. The fixtures now isolate their Git subprocesses. DOM-013 records the three disposable-parent failures before the fix and the passing Windows runs after it.
 - Built the read-only first pass for the THC monthly archive. Loopback and independent fixtures verified the pinned read, resume, gzip and CSV checks and exact chunk planning. A September metadata check established the current primary CDN and release validators (DOM-042).

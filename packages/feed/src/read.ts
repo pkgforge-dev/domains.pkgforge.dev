@@ -101,6 +101,9 @@ export interface ReadOptions<P extends LivePack> {
   readonly filter?: FeedFilter;
   readonly maxBlocks?: number;
   readonly copy?: CopyChoice;
+  // Offer rows in page order before reading the next time block. The
+  // consumer may charge its own logical blocks and accept a prefix.
+  readonly accept?: (rows: readonly FeedRecord[], blocksLeft: number) => Promise<{ readonly accepted: number; readonly blocks: number }>;
 }
 
 export interface FeedStats {
@@ -173,7 +176,7 @@ export async function readFeed<P extends LivePack>(plan: WindowPlan<P>, options:
     if (after !== null && (desc ? planned.span.t0 > after.firstSeen : planned.span.t1 <= after.firstSeen)) continue;
     const opened = await options.open(planned.pack);
     checkOpened(plan, planned, opened);
-    const ctx: PackContext = { plan, planned, opened, table: options.table, filter, after, desc, want: limit - rows.length, budget, stats, copy };
+    const ctx: PackContext = { plan, planned, opened, table: options.table, filter, after, desc, want: limit - rows.length, budget, stats, copy, accept: options.accept };
     const got = await readPack(ctx);
     rows.push(...got.rows);
     if (got.stopped) {
@@ -220,6 +223,16 @@ interface PackContext {
   readonly budget: Budget;
   readonly stats: FeedStats;
   readonly copy: CopyChoice;
+  readonly accept: ReadOptions<LivePack>["accept"];
+}
+
+async function acceptedRows(ctx: PackContext, rows: FeedRecord[]): Promise<FeedRecord[]> {
+  if (rows.length === 0 || ctx.accept === undefined) return rows;
+  const { accepted, blocks } = await ctx.accept(rows, ctx.budget.left);
+  if (!Number.isInteger(accepted) || accepted < 0 || accepted > rows.length || !Number.isInteger(blocks) || blocks < 0 || blocks > ctx.budget.left)
+    throw new FeedError("usage", "the consumer returned an invalid accepted prefix or block count");
+  ctx.budget.left -= blocks;
+  return rows.slice(0, accepted);
 }
 
 // Count each block once. A key scan visits each block once. The two disjoint
@@ -355,7 +368,9 @@ async function scanAndSort(ctx: PackContext, first: number, last: number): Promi
     if (records === null) return { rows: [], stopped: true };
     for (const row of records) if (keeps(ctx, row) && afterCursor(ctx, row)) kept.add(row);
   }
-  return { rows: kept.sorted(), stopped: false };
+  const candidates = kept.sorted();
+  const rows = await acceptedRows(ctx, candidates);
+  return { rows, stopped: rows.length < candidates.length };
 }
 
 // A bound of a run of the time copy: a (first_seen, key) pair, compared with
@@ -387,22 +402,33 @@ function timeRuns(ctx: PackContext): { lo: FeedCursor; hi: Bound }[] {
   return runs;
 }
 
-// The rows of the time copy in [lo, hi), in order (descending for desc),
-// handed to `take` until it answers true. The answer: "full" when `take`
-// answered true, "budget" when the budget ended the run, "done" otherwise.
-async function scanTime(time: PackReader<FeedRecord>, blocks: Blocks, lo: FeedCursor, hi: Bound, desc: boolean, take: (row: FeedRecord) => boolean): Promise<"full" | "budget" | "done"> {
+type ScanResult = "full" | "budget" | "done";
+
+// Give each time block to the consumer before advancing to the next one.
+// The index bounds and the consumer both use the current run's interval.
+async function scanTime(
+  time: PackReader<FeedRecord>,
+  blocks: Blocks,
+  lo: FeedCursor,
+  hi: Bound,
+  desc: boolean,
+  take: (rows: readonly FeedRecord[]) => Promise<"more" | "full" | "budget">,
+): Promise<ScanResult> {
   const count = time.index.header.blocks;
   if (!desc) {
-    for (let b = Math.max(0, await time.index.locate(timeKey(lo.firstSeen, lo.key))); b < count; b += 1) {
+    const bottom = timeKey(lo.firstSeen, lo.key);
+    const top = hi === null ? null : timeKey(hi.firstSeen, hi.key);
+    if (time.index.head.keyMax === null || bottom > time.index.head.keyMax) return "done";
+    for (let b = Math.max(0, await time.index.locate(bottom)); b < count; b += 1) {
       const entry = await time.index.entry(b);
-      if (hi !== null && entry.key >= timeKey(hi.firstSeen, hi.key)) return "done";
+      if (top !== null && entry.key >= top) return "done";
+      // The index's first key is also the last key of a singleton.
+      if (entry.records === 1 && entry.key < bottom) continue;
       const rows = await blocks.rows(b);
       if (rows === null) return "budget";
-      for (const row of rows) {
-        if (!atOrAbove(row, lo)) continue;
-        if (!below(row, hi)) return "done";
-        if (take(row)) return "full";
-      }
+      const result = await take(rows);
+      if (result !== "more") return result;
+      if (!below(rows[rows.length - 1], hi)) return "done";
     }
     return "done";
   }
@@ -417,12 +443,9 @@ async function scanTime(time: PackReader<FeedRecord>, blocks: Blocks, lo: FeedCu
   for (; b >= 0; b -= 1) {
     const rows = await blocks.rows(b);
     if (rows === null) return "budget";
-    for (let i = rows.length - 1; i >= 0; i -= 1) {
-      const row = rows[i];
-      if (!below(row, hi)) continue;
-      if (!atOrAbove(row, lo)) return "done";
-      if (take(row)) return "full";
-    }
+    const result = await take(rows);
+    if (result !== "more") return result;
+    if (!atOrAbove(rows[0], lo)) return "done";
   }
   return "done";
 }
@@ -440,13 +463,21 @@ async function readByTime(ctx: PackContext, time: PackReader<FeedRecord>): Promi
     const above = justAfter(after);
     return { lo: compareRows(above, lo) > 0 ? above : lo, hi };
   });
-  const take = (row: FeedRecord): boolean => {
-    if (!keeps(ctx, row)) return false;
-    out.push(row);
-    return out.length === ctx.want;
-  };
   for (const run of ctx.desc ? [...runs].reverse() : runs) {
     if (run.hi !== null && compareRows(run.lo, run.hi) >= 0) continue;
+    const take = async (rows: readonly FeedRecord[]): Promise<"more" | "full" | "budget"> => {
+      const candidates: FeedRecord[] = [];
+      const want = ctx.want - out.length;
+      const step = ctx.desc ? -1 : 1;
+      for (let i = ctx.desc ? rows.length - 1 : 0; i >= 0 && i < rows.length && candidates.length < want; i += step) {
+        const row = rows[i];
+        if (atOrAbove(row, run.lo) && below(row, run.hi) && keeps(ctx, row)) candidates.push(row);
+      }
+      const accepted = await acceptedRows(ctx, candidates);
+      out.push(...accepted);
+      if (accepted.length < candidates.length) return "budget";
+      return accepted.length === want ? "full" : "more";
+    };
     const end = await scanTime(time, blocks, run.lo, run.hi, ctx.desc, take);
     if (end === "full") break;
     if (end === "budget") return { rows: out, stopped: true };

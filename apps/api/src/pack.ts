@@ -61,10 +61,13 @@ export interface PackBlobs {
 export interface OpenOptions {
   // Below MAX_RAW_BLOCK_BYTES only: a read that wants a tighter bound.
   readonly maxRawBlockBytes?: number;
+  // Charges one logical block before any tier read, including a failed read.
+  readonly onBlock?: () => void;
 }
 
 interface BlockReads {
   readonly cache: ApiCache;
+  readonly onBlock: OpenOptions["onBlock"];
   readonly part: (part: number, offset: number, length: number, after?: ImmutableCacheTier) => Promise<ImmutableRead>;
   readonly accept: (read: ImmutableRead) => void;
 }
@@ -80,6 +83,7 @@ class WorkerPackReader<R> extends PackReader<R> {
 
   override async readBlock(entry: BlockEntry): Promise<Uint8Array<ArrayBuffer>> {
     const b = this.#blocks;
+    b.onBlock?.();
     // One block operation can never reuse another operation's candidate,
     // even when they concurrently read the same entry in this reader.
     let after: ImmutableCacheTier | undefined;
@@ -132,5 +136,5 @@ export async function openPack(g: GhcrReader, cache: ApiCache, pack: PackBlobs, 
   if (h.recordsPerBlock > MAX_RECORDS_PER_BLOCK) throw new PackError("page", `the index of ${pack.tag} holds ${h.recordsPerBlock} records a block; this Worker reads at most ${MAX_RECORDS_PER_BLOCK}`);
   if (h.pageEntries > MAX_PAGE_ENTRIES) throw new PackError("page", `the index of ${pack.tag} holds ${h.pageEntries} entries a page; this Worker reads at most ${MAX_PAGE_ENTRIES}`);
   accept(idx);
-  return new WorkerPackReader(base, { cache, part, accept });
+  return new WorkerPackReader(base, { cache, part, accept, onBlock: options.onBlock });
 }
