@@ -217,3 +217,25 @@ export function isPublicSuffix(name: string, psl: Psl): boolean {
   const labels = checkLabels(name).dots + 1;
   return walk(psl, name).icann >= labels;
 }
+
+// The public query accepts a known ICANN suffix. For a TLD listed only as a
+// wildcard base (such as `*.np`), the implicit rule still makes the base a
+// suffix. An unlisted single label also matches that rule but is unknown.
+// A parent of an ICANN exception is the suffix of that registrable name,
+// even if the parent queried on its own matches a shorter suffix.
+export function isListedPublicSuffix(name: string, psl: Psl): boolean {
+  const { dots } = checkLabels(name);
+  if (dots > 0 && walk(psl, name).icann > dots) return true;
+
+  let node = psl.trie;
+  for (const label of name.split(".").reverse()) {
+    const child = node.children?.get(label);
+    if (child === undefined) return false;
+    node = child;
+  }
+  if (dots === 0 && (node.flags & (ICANN_RULE | ICANN_WILD)) !== 0) return true;
+  for (const child of node.children?.values() ?? []) {
+    if ((child.flags & ICANN_EXC) !== 0) return true;
+  }
+  return false;
+}

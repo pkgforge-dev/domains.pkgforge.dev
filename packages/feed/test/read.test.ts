@@ -167,6 +167,51 @@ test("read: one page of the time copy reads its blocks in order, each once, from
   assert.equal(second.stats.blocksRead, Math.floor(from / 64) - Math.floor(to / 64) + 1);
 });
 
+test("read: the two time runs reuse their shared block and charge only its first range read in either direction", async () => {
+  const start = D * DAY;
+  const rows = [row("com.a", start, { sources: [BIT.isc] }), row("com.b", start + 2), row("com.c", start + 5), row("com.d", start + 6), row("com.e", start + 7), row("com.f", start + 8)];
+  const pack = await writeFeed(rows, { timeRecordsPerBlock: 4 });
+  const timeCopy = pack.time;
+  assert.ok(timeCopy);
+  const original = partsSource(timeCopy.parts);
+  const index = (await PackReader.open(timeCopy.summary.idx, original, FEED_TIME_CODEC)).index;
+  const ranges = await Promise.all(
+    [0, 1].map(async (b) => {
+      const { part, offset, packed } = await index.entry(b);
+      return [part, offset, packed];
+    }),
+  );
+  const live = { feed: [livePack("d", "d", start, start + DAY, pack)] };
+  const plan = planWindow(live, { t0: start + 4, t1: start + 10 });
+  for (const order of ["first_seen.asc", "first_seen.desc"] as const) {
+    const desc = order === "first_seen.desc";
+    const wanted = oracle(rows, plan, order);
+    for (const maxBlocks of [1, 2]) {
+      const reads: number[][] = [];
+      const time: PackReader<FeedRecord> = await PackReader.open(
+        timeCopy.summary.idx,
+        {
+          read(part, offset, packed) {
+            reads.push([part, offset, packed]);
+            return original.read(part, offset, packed);
+          },
+        },
+        FEED_TIME_CODEC,
+      );
+      const reader = await PackReader.open(pack.summary.idx, partsSource(pack.parts), FEED_CODEC);
+      const open = async (): Promise<OpenedPack> => ({ reader, time });
+      const page = await readFeed(plan, { open, table, order, copy: "time", maxBlocks });
+      const expected = maxBlocks === 2 ? wanted : wanted.slice(0, desc ? 2 : 3);
+      const last = expected[expected.length - 1];
+      assert.deepEqual(page.rows, expected);
+      assert.equal(page.partial, maxBlocks === 1);
+      assert.deepEqual(page.next, maxBlocks === 1 ? { firstSeen: last.firstSeen, key: last.key } : null);
+      assert.deepEqual(reads, (desc ? [...ranges].reverse() : ranges).slice(0, maxBlocks));
+      assert.deepEqual([page.stats.blocksRead, page.stats.timeBlocksRead, page.stats.rowsDecoded], [maxBlocks, maxBlocks, maxBlocks === 2 ? 6 : desc ? 2 : 4]);
+    }
+  }
+});
+
 test("read: a key range reads the key copy and sorts when its blocks are few, and the time copy otherwise, by keyCopyFirst; both give the sort", async () => {
   const rows = dayRows(2000, 36);
   const day = await writeFeed(rows);
@@ -226,6 +271,55 @@ test("read: a cursor whose key the pack does not hold still gives the next key o
     assert.deepEqual(await read("first_seen.asc", "com.b1"), ["com.c1"], `${copy}: asc after a held key`);
     assert.deepEqual(await read("first_seen.desc", "com.b1"), ["com.a1"], `${copy}: desc after a held key`);
   }
+});
+
+test("read: key pages keep the earliest equal pairs when later blocks displace rows, and read every affordable block", async () => {
+  const start = D * DAY;
+  const firstSeen = start + 50;
+  const physical = Array.from({ length: 12 }, (_, i) => row(`com.k${String(i).padStart(2, "0")}`, firstSeen));
+  const pack = await writeFeed(physical, { recordsPerBlock: 2, time: false });
+  const plan = planWindow({ feed: [livePack("h", "h", start, start + HOUR, pack)] }, { t0: start, t1: start + HOUR });
+  const memory = memoryOpen(new Map([["h", pack]]));
+  // Real packs have unique keys. An injected reader supplies duplicate pairs
+  // with distinct confidence values to exercise stable selection itself.
+  const equal = physical.slice(0, 10).map((r, i) => ({ ...r, key: "com.tied", confidence: i }));
+  const low = { ...physical[10], firstSeen: firstSeen - 1 };
+  const high = { ...physical[11], firstSeen: firstSeen + 1 };
+  const reported = [...equal, low, high];
+  const fullRange = [0, 1, 2, 3, 4, 5];
+  const reads: number[] = [];
+  const open = (fail?: Error) => async (live: LivePack) => {
+    const opened = await memory(live);
+    const decode = opened.reader.records.bind(opened.reader);
+    opened.reader.records = async (entry) => {
+      reads.push(entry.index);
+      const rows = await decode(entry);
+      if (entry.index === 5 && fail !== undefined) throw fail;
+      return rows.map((_, i) => reported[entry.index * 2 + i]);
+    };
+    return opened;
+  };
+  for (const order of ["first_seen.asc", "first_seen.desc"] as const) {
+    const first = order === "first_seen.asc" ? low : high;
+    reads.length = 0;
+    const page = await readFeed(plan, { open: open(), table, order, limit: 4, maxBlocks: 6 });
+    assert.deepEqual(page.rows, [first, ...equal.slice(0, 3)]);
+    assert.deepEqual(page.next, { firstSeen, key: "com.tied" });
+    assert.equal(page.partial, false);
+    assert.deepEqual(reads, fullRange);
+    assert.deepEqual([page.stats.blocksRead, page.stats.timeBlocksRead, page.stats.rowsDecoded], [6, 0, 12]);
+    reads.length = 0;
+    const following = await readFeed(plan, { open: open(), table, order, limit: 4, maxBlocks: 6, after: page.next });
+    assert.deepEqual(following.rows, [order === "first_seen.asc" ? high : low]);
+    assert.equal(following.next, null);
+    assert.deepEqual(reads, fullRange);
+  }
+  reads.length = 0;
+  await assert.rejects(readFeed(plan, { open: open(), table, limit: 4, maxBlocks: 5 }), isFeed("budget"));
+  assert.deepEqual(reads, []);
+  const late = new Error("late block failure");
+  await assert.rejects(readFeed(plan, { open: open(late), table, limit: 4, maxBlocks: 6 }), (error) => error === late);
+  assert.deepEqual(reads, fullRange);
 });
 
 test("read: the packs of a window are read newest first, and a cursor goes on across them with no row twice", async () => {

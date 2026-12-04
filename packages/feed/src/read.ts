@@ -21,8 +21,9 @@
 //     filters after its block is read, so a row they drop costs its block too.
 //     No sort.
 //   - the key copy, when the pack has no time copy (an hour pack, a segment),
-//     or the key range is narrow: every block of the range is read, the rows
-//     kept, and sorted in memory. A pack of tier d, w, m or y (TIME_COPY_TIERS)
+//     or the key range is narrow: every block of the range is read, with a
+//     heap holding the best rows that can still fit on the page. A pack of
+//     tier d, w, m or y (TIME_COPY_TIERS)
 //     that has no time copy is refused ("time") before a block is read, so no
 //     page sorts one whole; that a writer gives each such pack its time copy is
 //     DOM-023's.
@@ -221,12 +222,14 @@ interface PackContext {
   readonly copy: CopyChoice;
 }
 
-// The blocks of one copy, read once each, counted against the budget.
+// Count each block once. A key scan visits each block once. The two disjoint
+// time runs visit blocks in the same direction, and any shared boundary
+// block is the last decoded by the first run and the first of the next run.
 class Blocks {
   readonly #ctx: PackContext;
   readonly #reader: PackReader<FeedRecord>;
   readonly #time: boolean;
-  readonly #held = new Map<number, FeedRecord[]>();
+  #recent: { readonly index: number; readonly rows: FeedRecord[] } | undefined;
 
   constructor(ctx: PackContext, reader: PackReader<FeedRecord>, time: boolean) {
     this.#ctx = ctx;
@@ -236,16 +239,17 @@ class Blocks {
 
   // The rows of block b, or null when the budget has no block left.
   async rows(b: number): Promise<FeedRecord[] | null> {
-    const kept = this.#held.get(b);
-    if (kept !== undefined) return kept;
+    if (this.#recent?.index === b) return this.#recent.rows;
     const { budget, stats } = this.#ctx;
     if (budget.left === 0) return null;
     budget.left -= 1;
     const records = await this.#reader.records(await this.#reader.index.entry(b));
     stats.blocksRead += 1;
-    if (this.#time) stats.timeBlocksRead += 1;
+    if (this.#time) {
+      stats.timeBlocksRead += 1;
+      this.#recent = { index: b, rows: records };
+    }
     stats.rowsDecoded += records.length;
-    this.#held.set(b, records);
     return records;
   }
 }
@@ -282,20 +286,76 @@ async function readPack(ctx: PackContext): Promise<PackRead> {
   return read("time", () => readByTime(ctx, time));
 }
 
-// Every block of the range, then a sort in memory. All or nothing: a pack
+interface Candidate {
+  readonly row: FeedRecord;
+  readonly sequence: number;
+}
+
+// The least useful retained row is at the root. The sequence keeps the
+// scan order for equal pairs, as a stable sort of the full range would.
+class FirstRows {
+  readonly #want: number;
+  readonly #order: typeof compareRows;
+  readonly #items: Candidate[] = [];
+  #sequence = 0;
+
+  constructor(want: number, order: typeof compareRows) {
+    this.#want = want;
+    this.#order = order;
+  }
+
+  #rank(a: Candidate, b: Candidate): number {
+    return this.#order(a.row, b.row) || a.sequence - b.sequence;
+  }
+
+  add(row: FeedRecord): void {
+    const items = this.#items;
+    const full = items.length === this.#want;
+    // A later row with the same pair also ranks after the root.
+    if (full && this.#order(row, items[0].row) >= 0) return;
+    const candidate = { row, sequence: this.#sequence++ };
+    if (!full) {
+      let slot = items.length;
+      items.push(candidate);
+      while (slot > 0) {
+        const parent = (slot - 1) >>> 1;
+        if (this.#rank(candidate, items[parent]) <= 0) break;
+        items[slot] = items[parent];
+        slot = parent;
+      }
+      items[slot] = candidate;
+      return;
+    }
+    let slot = 0;
+    while (2 * slot + 1 < items.length) {
+      const left = 2 * slot + 1;
+      const right = left + 1;
+      const worse = right < items.length && this.#rank(items[right], items[left]) > 0 ? right : left;
+      if (this.#rank(items[worse], candidate) <= 0) break;
+      items[slot] = items[worse];
+      slot = worse;
+    }
+    items[slot] = candidate;
+  }
+
+  sorted(): FeedRecord[] {
+    return this.#items.sort((a, b) => this.#rank(a, b)).map(({ row }) => row);
+  }
+}
+
+// Every block of the range, with a bounded selection. All or nothing: a pack
 // whose range does not fit the budget left gives no row, because rows of a part
 // of it would not be the first rows of the order.
 async function scanAndSort(ctx: PackContext, first: number, last: number): Promise<PackRead> {
   if (last - first + 1 > ctx.budget.left) return { rows: [], stopped: true };
   const blocks = new Blocks(ctx, ctx.opened.reader, false);
-  const kept: FeedRecord[] = [];
+  const kept = new FirstRows(ctx.want, ctx.desc ? (a, b) => compareRows(b, a) : compareRows);
   for (let b = first; b <= last; b += 1) {
     const records = await blocks.rows(b);
     if (records === null) return { rows: [], stopped: true };
-    for (const row of records) if (keeps(ctx, row) && afterCursor(ctx, row)) kept.push(row);
+    for (const row of records) if (keeps(ctx, row) && afterCursor(ctx, row)) kept.add(row);
   }
-  kept.sort(ctx.desc ? (a, b) => compareRows(b, a) : compareRows);
-  return { rows: kept.slice(0, ctx.want), stopped: false };
+  return { rows: kept.sorted(), stopped: false };
 }
 
 // A bound of a run of the time copy: a (first_seen, key) pair, compared with

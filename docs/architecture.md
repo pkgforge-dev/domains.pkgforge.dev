@@ -819,7 +819,7 @@ Our own routes.
 | `since` | `1h`, `6h`, `12h`, `1d`, `Nd` (N at most 31), or an ISO 8601 time. Default `1d`. |
 | `until` | An ISO 8601 time. Default: now. |
 | `kind` | `registrable` (default) or `fqdn` |
-| `suffix` | A public suffix: `np`, `com.np`, `co.uk`, `xyz`. One contiguous key range. For `kind=registrable` it keeps the domains whose suffix is exactly it, one label under it: `suffix=np` keeps `example.np` and leaves `example.com.np`, whose suffix is `com.np`. For `kind=fqdn` it keeps every name under it, and DOM-041 narrows that by the PSL. |
+| `suffix` | A public suffix such as `com`, `com.np`, `co.uk` or `xyz`. One contiguous key range. For `kind=registrable` it keeps domains with that exact suffix, one label below it. `suffix=com` keeps `example.com` and excludes `example.co.uk`, whose suffix is `co.uk`. For `kind=fqdn` it keeps every name under it, and DOM-041 narrows that by the PSL. |
 | `under` | Any parent: a TLD, a suffix, a registrable domain or a name. One contiguous key range. |
 | `basis` | `any` (default), `seen`, `claimed`, `registered`, `zone`, `rdap`, `nrd-list`, `ct`. `any` and `seen` keep every row: each row of the feed is newly seen. `claimed` keeps a row with a basis of tier 1 or 2 (`zone`, `rdap`, `nrd-list`, `nrd-ct+rdap`), and `registered` one with a registry claim (`zone`, `rdap`, `nrd-ct+rdap`). `zone`, `rdap` and `nrd-list` keep a row with that basis, and `ct` one with `ct-first`. |
 | `source` | One or more source ids. A row is kept when at least one of them carries it. |
@@ -836,7 +836,8 @@ A page of 1,000 rows with no filter read 1 or 2 blocks of a day pack of 500,000 
 
 ### 7.4 Time
 
-`since` and `until` are UTC. `first_seen` is compared at its own precision: a day-precision row is inside a window when its day overlaps the window.
+`since` and `until` are UTC and form a half-open interval. A row matches when its recorded second or UTC day overlaps that interval.
+The Worker keeps the exact bounds in milliseconds and passes whole seconds to the feed planner, rounding `since` down and `until` up.
 `meta.as_of` is the root's time. Each source's `through` time is in `/v1/sources`. A window that overlaps a `gap` of a source says so in `meta`.
 
 ### 7.5 Caching

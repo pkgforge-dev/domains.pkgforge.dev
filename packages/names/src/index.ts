@@ -9,6 +9,6 @@ export { fromKey, key, rangeOfDescendants } from "./key.ts";
 export type { Normalised, Refusal } from "./normalise.ts";
 export { normalise, REFUSALS } from "./normalise.ts";
 export type { Psl, RuleKind, Split } from "./psl.ts";
-export { isPublicSuffix, loadPsl, MARKERS, PslError, parseRule, split } from "./psl.ts";
+export { isListedPublicSuffix, isPublicSuffix, loadPsl, MARKERS, PslError, parseRule, split } from "./psl.ts";
 export type { Fault, Scan } from "./syntax.ts";
 export { checkLabels, MAX_LABEL, MAX_NAME, NameError, scan, toAscii } from "./syntax.ts";

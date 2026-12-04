@@ -59,6 +59,8 @@ the only one.
 - Built the dormant names-tile diagnostic and replayed three original gzip captures under Chrome v3 list 98.9 in Node and workerd. The source registry records all three operators. Tile coverage and root admission await the cursor, publication and hosted proofs in DOM-037.
 - Verified the dormant tile raw reader against a sealed registry and an ORAS local layout. A local recovery command read both exact OBS partners and emitted a cursor-preserving proposal only when both linked to the verified raw manifest and index (DOM-037).
 - Verified three recorded CT tree heads against explicit Chrome log IDs, expected origins and RFC 6962 keys in Node and workerd. Tree consistency and source-window ownership remain open (DOM-037).
+- Bounded row selection and decoded block retention in the package feed reader. Node and workerd fixtures verified page results and the focused Node tests verified range reads and block budgets (DOM-032).
+- Verified UTC window and pinned suffix parsing in Node and workerd (DOM-032). Root-backed reads, route mounting and deployed proof remain due.
 - Prepared and checked a correction to the shared CLI parser. DOM-013 records the local tests. Release verification remains due.
 - Restored the main checkout's local `core.worktree` after inherited Git settings redirected three test fixtures. The fixtures now isolate their Git subprocesses. DOM-013 records the three disposable-parent failures before the fix and the passing Windows runs after it.
 - Built the read-only first pass for the THC monthly archive. Loopback and independent fixtures verified the pinned read, resume, gzip and CSV checks and exact chunk planning. A September metadata check established the current primary CDN and release validators (DOM-042).
