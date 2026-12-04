@@ -1,0 +1,55 @@
+{
+  "tree": {
+    "url": "https://huggingface.co/api/buckets/IP-THC-ORG/Datasets/tree?recursive=true",
+    "observedAt": [
+      "2026-12-03T14:03:26Z",
+      "2026-12-03T14:03:59Z"
+    ],
+    "status": 200,
+    "bytes": 1473,
+    "sha256": "b765c8d2f0099d82a414c7d447a64794677d2a20f15275c63aa497dde2b339f2",
+    "repeatLinkPresent": false,
+    "fileCount": 6
+  },
+  "headStartedAt": "2026-12-03T14:04:26.672Z",
+  "headFinishedAt": "2026-12-03T14:04:28.985Z",
+  "archiveBodyBytes": 0,
+  "releases": [
+    {
+      "month": "2026-08",
+      "path": "2026/9/rdns-aug.csv.gz",
+      "url": "https://huggingface.co/buckets/IP-THC-ORG/Datasets/resolve/2026/9/rdns-aug.csv.gz?download=true",
+      "contentOrigin": "https://us.aws.cdn.hf.co",
+      "bytes": 36029717282,
+      "etag": "\"52dde70fab3d5de9bedb10a3f887c55caf847a79f84274791d4cd8eef7c4a947\"",
+      "xetHash": "52dde70fab3d5de9bedb10a3f887c55caf847a79f84274791d4cd8eef7c4a947",
+      "lastModified": "2026-10-04T10:39:09Z",
+      "listingUploadedAt": "2026-10-04T10:39:09.323Z",
+      "listingMtime": "2026-10-04T10:39:09.250Z"
+    },
+    {
+      "month": "2026-09",
+      "path": "2026/10/rdns-sept.csv.gz",
+      "url": "https://huggingface.co/buckets/IP-THC-ORG/Datasets/resolve/2026/10/rdns-sept.csv.gz?download=true",
+      "contentOrigin": "https://us.aws.cdn.hf.co",
+      "bytes": 37046639482,
+      "etag": "\"885201a2e0f5be3c1b2e94209ccaf5439e5f5ef1b6bb9912fceb2d1329059344\"",
+      "xetHash": "885201a2e0f5be3c1b2e94209ccaf5439e5f5ef1b6bb9912fceb2d1329059344",
+      "lastModified": "2026-10-02T16:25:18Z",
+      "listingUploadedAt": "2026-10-03T14:10:06.063Z",
+      "listingMtime": "2026-10-02T16:25:18.000Z"
+    },
+    {
+      "month": "2026-10",
+      "path": "2026/11/rdns-oct.csv.gz",
+      "url": "https://huggingface.co/buckets/IP-THC-ORG/Datasets/resolve/2026/11/rdns-oct.csv.gz?download=true",
+      "contentOrigin": "https://us.aws.cdn.hf.co",
+      "bytes": 37762585843,
+      "etag": "\"f6d972f9b9b5f33459ceb7efab9234526e46c210b9ebad79eef13a2c5664bb1f\"",
+      "xetHash": "f6d972f9b9b5f33459ceb7efab9234526e46c210b9ebad79eef13a2c5664bb1f",
+      "lastModified": "2026-11-03T19:51:19Z",
+      "listingUploadedAt": "2026-11-07T10:35:18.358Z",
+      "listingMtime": "2026-11-03T19:51:19.000Z"
+    }
+  ]
+}

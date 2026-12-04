@@ -39,13 +39,18 @@ function deadline(signal, ms) {
   return signal === undefined ? timer : AbortSignal.any([signal, timer]);
 }
 
-export function releasePath(month, path) {
+export function releaseMonth(path) {
   const parts = /^(\d{4})\/([1-9]|1[0-2])\/rdns-([a-z]{3,4})\.csv\.gz$/.exec(path);
   if (!parts) throw new MonthlyError('invalid monthly release path');
   const [, year, dirMonth, name] = parts;
   const dataMonth = MONTHS.indexOf(name === 'sept' ? 'sep' : name) + 1;
-  const dataYear = dirMonth === '1' && dataMonth === 12 ? String(Number(year) - 1).padStart(4, '0') : year;
-  if (dataMonth === 0 || month !== `${dataYear}-${String(dataMonth).padStart(2, '0')}`) throw new MonthlyError('path does not describe the requested data month');
+  const dataYear = Number(year) - Number(dirMonth === '1' && dataMonth === 12);
+  if (dataMonth === 0 || dataYear < 0) throw new MonthlyError('path does not describe the requested data month');
+  return `${String(dataYear).padStart(4, '0')}-${String(dataMonth).padStart(2, '0')}`;
+}
+
+export function releasePath(month, path) {
+  if (releaseMonth(path) !== month) throw new MonthlyError('path does not describe the requested data month');
   return path;
 }
 
@@ -100,7 +105,7 @@ function checkBytes(response, bytes, etag) {
   if (headers['content-type'] !== 'application/gzip') throw new MonthlyError('content is missing the gzip media type');
 }
 
-function request(url, method, headers, signal, idleMs) {
+export function monthlyRequest(url, method, headers, signal, idleMs) {
   return new Promise((resolve, reject) => {
     const transport = url.protocol === 'https:' ? httpsRequest : httpRequest;
     const req = transport(url, {
@@ -135,7 +140,7 @@ function request(url, method, headers, signal, idleMs) {
 // A signed CDN URL never leaves this function. Only its closed origin can
 // appear in a pin. Every retry starts at the stable resolve URL.
 async function resolveResponse(url, method, { contentOrigin, headers, signal, idleMs, identify }) {
-  const first = await request(url, method, headers, signal, idleMs);
+  const first = await monthlyRequest(url, method, headers, signal, idleMs);
   let location;
   let identity;
   try {
@@ -152,7 +157,7 @@ async function resolveResponse(url, method, { contentOrigin, headers, signal, id
   } finally {
     first.response.destroy();
   }
-  const final = await request(location, method, headers, signal, idleMs);
+  const final = await monthlyRequest(location, method, headers, signal, idleMs);
   return { ...final, identity };
 }
 

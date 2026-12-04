@@ -18,7 +18,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { createServer as createHttpServer } from "node:http";
 import { type AddressInfo, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { readBits, readRecordings, readTcpRecordings } from "../node/files.ts";
@@ -159,17 +159,52 @@ test("adapter sandbox: its own failures are threw or options: a module that does
 
 // ---------------------------------------------------------------- the review of DOM-026
 
-// Each adapter is held to the sandbox only by a test that runs it there, so the
-// tree is read for one: an adapter added without it fails here (the review's door sweep).
-test("adapter sandbox: every adapter directory has a test that runs its module through runSandboxed", () => {
+function requireSandboxTest(dir: string, configured: ReadonlySet<string>, bits: ReturnType<typeof readBits>): void {
+  const entries = readdirSync(dir, { withFileTypes: true });
+  const only = entries[0];
+  if (entries.length === 1 && only?.name === "source.json" && only.isFile() && !configured.has(basename(dir))) {
+    const path = join(dir, "source.json");
+    const { sources } = validateSourceFile(JSON.parse(readFileSync(path, "utf8")), bits, path);
+    if (sources.every((source) => source.bit === null)) return;
+  }
+  const tests = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => /\.test\.(ts|mjs)$/.test(f));
+  const sandboxed = tests.filter((f) => /\brunSandboxed\(/.test(readFileSync(join(dir, f), "utf8")));
+  assert.ok(sandboxed.length > 0, `adapters/${basename(dir)}: no test calls runSandboxed (tests: ${tests.join(", ") || "none"})`);
+}
+
+// Only a source.json-only directory of unmasked, unscheduled definitions
+// has no module to exercise under the sandbox.
+test("adapter sandbox: every runtime adapter has a test that runs its module through runSandboxed", () => {
   const adapters = join(REPO_ROOT, "adapters");
   const dirs = readdirSync(adapters, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync(join(adapters, d.name, "source.json")));
   assert.ok(dirs.length >= 1, "adapters/ holds an adapter");
-  for (const d of dirs) {
-    const tests = readdirSync(join(adapters, d.name), { recursive: true, encoding: "utf8" }).filter((f) => /\.test\.(ts|mjs)$/.test(f));
-    const sandboxed = tests.filter((f) => /\brunSandboxed\(/.test(readFileSync(join(adapters, d.name, f), "utf8")));
-    assert.ok(sandboxed.length > 0, `adapters/${d.name}: no test calls runSandboxed (tests: ${tests.join(", ") || "none"})`);
+  const { lanes } = JSON.parse(readFileSync(join(REPO_ROOT, "config", "lanes.json"), "utf8")) as { lanes: Record<string, string[]> };
+  const configured = new Set(Object.values(lanes).flat());
+  const bits = readBits(REPO_ROOT);
+  for (const d of dirs) requireSandboxTest(join(adapters, d.name), configured, bits);
+});
+
+test("adapter sandbox: an unmasked source still needs coverage when scheduled or accompanied by runtime files", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "adapter-source-only-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bits = readBits(REPO_ROOT);
+  const empty = new Set<string>();
+  const sourcePath = join(dir, "source.json");
+  const source = (id: string) => readFileSync(join(REPO_ROOT, "adapters", id, "source.json"));
+  writeFileSync(sourcePath, source("thc-rdns"));
+  assert.doesNotThrow(() => requireSandboxTest(dir, empty, bits));
+  assert.throws(() => requireSandboxTest(dir, new Set([basename(dir)]), bits), /no test calls runSandboxed/);
+  for (const [name, contents] of [
+    ["package.json", "{}"],
+    ["main.mjs", "export function run() {}"],
+  ] as const) {
+    const runtime = join(dir, name);
+    writeFileSync(runtime, contents);
+    assert.throws(() => requireSandboxTest(dir, empty, bits), /no test calls runSandboxed/, name);
+    rmSync(runtime);
   }
+  writeFileSync(sourcePath, source("thc-ct"));
+  assert.throws(() => requireSandboxTest(dir, empty, bits), /no test calls runSandboxed/);
 });
 // The plant misbehave.ts, one misdeed a run: each claim of sandbox.ts's header
 // held by a plant that breaks it (the guard mutation found only the network held).

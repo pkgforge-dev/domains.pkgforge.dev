@@ -155,7 +155,7 @@ The size is in §4.8, from DOM-004's reading of the bytes a day as the broker se
 
 | Field | Meaning |
 | --- | --- |
-| `id`, `bit` | The id and its bit number. A bit is never reused. At most 64 sources. |
+| `id`, `bit` | The id and its bit number, or `null` for a source used only by unmasked datasets. A bit is never reused. At most 64 sources carry a bit. |
 | `family` | See §2. |
 | `datasets` | Which datasets the source feeds. |
 | `precision` | `second` or `day`. A source whose precision changes gets a new id. |
@@ -641,14 +641,14 @@ A directory may hold several sources: DOM-026 puts three in `adapters/oi-nrd/`. 
 
 Rules.
 
-- An adapter's contract test runs in a sandbox: `runSandboxed` of `@domains/adapter/node` runs the harness in a Node child with `--permission`, an environment of `PATH` and `SystemRoot` alone, and read access to the module's directory, its recordings, the list, its `source.json` and the checkout's `packages/`, `node_modules/`, `package.json` and `config/source-bits.json` alone (`readPaths`), so no `.dev.vars` or `.env` file of the checkout is in its reach. There a `fetch` captured at import, `node:net`, `node:tls`, `node:dns`, a write of a file, a child process and a worker thread all refuse with `ERR_ACCESS_DENIED` (MEASURED 2026-10-31 on Node 26.7.0, DOM-026), which the in-process trap of `runAdapter` cannot catch. The child refuses to run unless the four permissions net, child, worker and fs.write are each denied, and its answer follows a line of a random marker that the module cannot know, so what the module prints is not read as the answer. Its runs come back in the shape `runAdapter` answers. A test of `packages/adapter` fails when a directory of `adapters/` has no test that calls `runSandboxed`. Linux and CI's Node 26.13.0 are first measured by the first CI run of these tests.
+- An adapter's contract test runs in a sandbox: `runSandboxed` of `@domains/adapter/node` runs the harness in a Node child with `--permission`, an environment of `PATH` and `SystemRoot` alone, and read access to the module's directory, its recordings, the list, its `source.json` and the checkout's `packages/`, `node_modules/`, `package.json` and `config/source-bits.json` alone (`readPaths`), so no `.dev.vars` or `.env` file of the checkout is in its reach. There a `fetch` captured at import, `node:net`, `node:tls`, `node:dns`, a write of a file, a child process and a worker thread all refuse with `ERR_ACCESS_DENIED` (MEASURED 2026-10-31 on Node 26.7.0, DOM-026), which the in-process trap of `runAdapter` cannot catch. The child refuses to run unless the four permissions net, child, worker and fs.write are each denied, and its answer follows a line of a random marker that the module cannot know, so what the module prints is not read as the answer. Its runs come back in the shape `runAdapter` answers. A test of `packages/adapter` requires a `runSandboxed` test for all adapter directories except metadata-only definitions. Linux and CI's Node 26.13.0 are first measured by the first CI run of these tests.
 - In production, `scripts/ingest/run.mjs` runs the module in its own process with `liveConnect()` of `@domains/adapter/node`: plain TCP only, 10 s to open, 60 s idle, 15 minutes a socket and 1 GiB read a socket, each bound a `SocketError`. With `--recordings DIR` it replays the directory's recordings instead. It prints one line `stats ADAPTER <canonical JSON>` a run, after the faults, so the job log holds each source's lag and age.
 - The Kafka client of the adapters is `KafkaConnection` of `@domains/adapter/kafka` (`packages/adapter/src/kafka.ts`): ApiVersions v0, Metadata v0, ListOffsets v1 and Fetch v4, one request in flight, codecs none and snappy, each answer held to its asks and to a frame cap. It reads no clock: the bounds of time belong to the `connect` it is given. The protocol and snappy decoders are `packages/adapter/src/kafka-protocol.ts` and `snappy.ts`, held equal to `scripts/measure/kafka-protocol.mjs` and `scripts/measure/snappy.mjs` by `packages/adapter/test/kafka-protocol.test.ts`.
 - An adapter writes segments. It never writes the root, `state` or another source's tag.
 - A segment is deterministic and passes the verifier (§5.8) before it counts.
 - A failed adapter fails alone. It never blocks another source or the root.
-- The registry row in `sources.json` and the row in `docs/sources.md` are held equal by a test.
-- To add a source: allocate a bit, write the adapter, add its failure-mode row. Nothing downstream changes.
+- Register each source and its failure modes in `source.json` and `docs/sources.md`. A test compares the generated registry with the source catalogue. Allocate a bit and supply an adapter module for a source that feeds a masked dataset. A directory with runtime files, a masked source or an adapter assigned to a configured lane requires a `runSandboxed` contract test.
+- A metadata-only directory such as `thc-rdns` (DOM-042) contains only its regular `source.json`. Every row has `bit: null` and the directory appears in no configured lane.
 
 ### 5.7 A VPS later
 
@@ -719,6 +719,7 @@ So the monthly database holds reverse IP to names and holds no CNAME targets. DO
 Until a mirrored source holds CNAME targets, `GET /v1/cnames/{target}` answers 501 with the reason `unsupported-by-source` (§7.2). DOM-046 takes the first of them that DOM-058 (OpenINTEL's measurement topic) or DOM-047 (its zone Parquet) shows to carry CNAME records (ruling 10, `TODO/RULES.md` §5).
 
 The mirror keeps the CSV as fetched: chunks of at most 4 GiB in package `obs`, each with a sha256, written once per month.
+Manual release discovery uses `node scripts/rdns/discover.mjs` (DOM-042). It reads a single complete Hugging Face bucket listing with a 64 KiB limit and a 20 s deadline. It derives the data month from the listed CSV path, retains the modification and upload times separately and refuses an ambiguous listing or more than one CSV for a data month. The mirror stages still require independent exact pins. The registry's nominal `P30D` and absolute 1 B to 400 GiB transport band describe that source. The scheduled watcher belongs to DOM-045.
 A job builds the `rev` packs from it (DOM-043): the keys are the address bytes, the values are the names. A query reads the newest month by default.
 
 ## 7. The API

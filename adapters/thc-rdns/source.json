@@ -1,0 +1,24 @@
+{
+  "format": "domains.source.v1",
+  "sources": [
+    {
+      "id": "thc-rdns",
+      "bit": null,
+      "family": "dns",
+      "datasets": ["rev"],
+      "precision": "day",
+      "kind": "dns",
+      "basis": [],
+      "cadence": "P30D",
+      "band": { "metric": "bytes", "min": 1, "max": 429496729600, "relative": false },
+      "urls": ["https://huggingface.co/buckets/IP-THC-ORG/Datasets", "https://huggingface.co/api/buckets/IP-THC-ORG/Datasets/tree?recursive=true"],
+      "retention": "unknown",
+      "parser": "thc-rdns/1",
+      "failure_modes": [
+        "Releases follow calendar months. P30D is a nominal registry cadence. The archive rows have no event timestamps.",
+        "Discovery refuses an incomplete or paginated listing and duplicate CSV paths for one data month. The archive reader checks the exact size and Xet identity across the stable resolve URL and content host.",
+        "The absolute byte band is the mirror's transport limit of 1 B to 400 GiB. The mirror refuses invalid gzip, invalid CSV and bytes that differ from the exact plan."
+      ]
+    }
+  ]
+}

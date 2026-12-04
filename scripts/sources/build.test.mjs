@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ROOT } from '../files.mjs';
+import { CHUNK_BYTES, MAX_CHUNKS } from '../rdns/monthly.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./build.mjs', import.meta.url));
 const dirs = [];
@@ -72,7 +73,7 @@ test('sources build: with no adapters it writes a registry of no source, and --c
   assert.equal(run(['--check', '--root', dir]).status, 0);
 });
 
-test("sources build: this checkout's registry holds the THC, OpenINTEL, names tile and ISC definitions in bit order", () => {
+test("sources build: this checkout's registry puts the unmasked THC archive after the masked feeds", () => {
   const json = JSON.parse(readFileSync(join(ROOT, 'config', 'sources.json'), 'utf8'));
   assert.deepEqual(
     json.sources.map((s) => [s.id, s.bit, s.adapter, s.datasets, s.precision]),
@@ -86,6 +87,7 @@ test("sources build: this checkout's registry holds the THC, OpenINTEL, names ti
       ['ct-geomys', 6, 'ct-tiles', ['names', 'domains'], 'second'],
       ['ct-ipng', 7, 'ct-tiles', ['names', 'domains'], 'second'],
       ['isc-new', 8, 'isc-new', ['domains'], 'day'],
+      ['thc-rdns', null, 'thc-rdns', ['rev'], 'day'],
     ],
   );
   const cs = json.sources.find((source) => source.id === 'oi-cs');
@@ -95,8 +97,13 @@ test("sources build: this checkout's registry holds the THC, OpenINTEL, names ti
   }
   const isc = json.sources.find((source) => source.id === 'isc-new');
   assert.deepEqual([isc.family, isc.kind, isc.basis, isc.parser], ['isc', 'claimed_new', ['nrd-list'], 'isc-new/1']);
+  const rdns = json.sources.find((source) => source.id === 'thc-rdns');
+  assert.deepEqual([rdns.family, rdns.kind, rdns.basis, rdns.parser, rdns.cadence, rdns.retention], ['dns', 'dns', [], 'thc-rdns/1', 'P30D', 'unknown']);
+  assert.deepEqual(rdns.band, { metric: 'bytes', min: 1, max: CHUNK_BYTES * MAX_CHUNKS, relative: false });
+  const lanes = JSON.parse(readFileSync(join(ROOT, 'config', 'lanes.json'), 'utf8'));
+  assert.ok(!Object.values(lanes.lanes).flat().includes(rdns.adapter));
   const r = run(['--check']);
-  assert.match(r.stdout, /^sources 9 adapters 5$/m);
+  assert.match(r.stdout, /^sources 10 adapters 6$/m);
 });
 
 test('sources build: an adapter is written in, and --check fails once its source.json changes or the registry is absent', () => {
