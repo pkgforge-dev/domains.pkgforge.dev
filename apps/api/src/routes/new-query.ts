@@ -112,7 +112,10 @@ function nameOf(value: string, name: "suffix" | "under"): string {
 }
 
 export function parseNewQuery(request: Request, psl: Psl, nowMs: number): NewQuery {
-  const params = new URL(request.url).searchParams;
+  return parseNewParameters(new URL(request.url).searchParams, psl, nowMs);
+}
+
+export function parseNewParameters(params: URLSearchParams, psl: Psl, nowMs: number): NewQuery {
   const seen = new Set<string>();
   for (const name of params.keys()) {
     if (!PARAMETERS.has(name)) throw new NewQueryError("bad-parameter", "The request contains an unknown parameter.");

@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { buildFeedDay, buildFeedHour, planWindow, sourceTable, writeFeedPack } from "@domains/feed";
 import { DAY_SECONDS, EPOCH_MS, secondsOf } from "@domains/ledger";
+import { loadPsl } from "@domains/names";
 import { BASIS, DOMAINS_CODEC, type DomainRecord, MemorySink, PART_HEADER_BYTES, type PackSummary, writePack } from "@domains/pack";
 import { nodeCompress } from "@domains/pack/node";
 import { buildRoot, layerBytes, type PackEntry, SOURCES_LAYER_FORMAT } from "@domains/root";
 import { BLOB_HOST, type World } from "@domains/testkit";
 import { pack, PSL_LIVE } from "../../../packages/root/test/helpers.ts";
 import { ApiCache } from "../src/cache.ts";
+import { bindNewQuery } from "../src/cursor.ts";
 import { readerOf } from "../src/ghcr.ts";
 import { readNewEvidence } from "../src/new-evidence.ts";
 import type { BlobRef } from "../src/pack.ts";
@@ -259,11 +262,29 @@ test("new evidence: a midnight hour contributes only day precision after its spa
       assert.deepEqual(exactOnly.rows, []);
       assert.deepEqual(exactOnly.meta.work, { packs: 1, blocks: 1 });
 
-      const crossing = { t0: H - 1, t1: H + 1 };
-      const first = await readNewEvidence(crossing, { ...f, order: "first_seen.asc", limit: 1 });
-      const second = await readNewEvidence(crossing, { ...f, order: "first_seen.asc", limit: 1, after: first.next });
-      const third = await readNewEvidence(crossing, { ...f, order: "first_seen.asc", limit: 1, after: second.next });
-      assert.deepEqual([first.rows[0]?.domain, second.rows[0]?.domain, third.rows[0]?.domain], ["alpha.com", "bravo.com", "delta.com"]);
+      const psl = await loadPsl(readFileSync(new URL("../../../packages/names/test/fixtures/psl-2026-10-27.dat", import.meta.url), "utf8"));
+      const url = new URL("https://worker.test/v1/new");
+      url.searchParams.set("since", stamp(H - 1));
+      url.searchParams.set("limit", "1");
+      url.searchParams.set("order", "first_seen.asc");
+      const packs = f.root.datasets().datasets.feed ?? [];
+      const domains: string[] = [];
+      let now = EPOCH_MS + H * 1000 + 1;
+      for (let i = 0; i < 4; i += 1) {
+        const bound = await bindNewQuery(new Request(url), psl, now, f.root.digest, packs);
+        const { window, order, limit } = bound.query;
+        const page = await readNewEvidence(window, { ...f, order, limit, after: bound.after });
+        domains.push(...page.rows.map((row) => row.domain));
+        const next = bound.nextCursor(page.next);
+        if (i < 3) {
+          assert.ok(next);
+          url.searchParams.set("cursor", next);
+        } else {
+          assert.equal(next, null);
+        }
+        now += 60_000;
+      }
+      assert.deepEqual(domains, ["alpha.com", "bravo.com", "delta.com"]);
     },
   );
 });
