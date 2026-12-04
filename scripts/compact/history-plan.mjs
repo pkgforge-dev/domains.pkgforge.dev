@@ -138,6 +138,19 @@ export function auditFeedScope(root) {
   return { allFeed, span, downstream };
 }
 
+export function replayOverlays(domainLive, span) {
+  const overlays = domainLive.filter((p) => p.tier === 'seg' && overlaps(p.span, span));
+  if (overlays.some((p) => !within(p.span, span))) throw new Fault('a live domains segment crosses the replay interval');
+  const byDay = new Map();
+  for (const pack of overlays) {
+    const day = dayOf(pack.span.start.slice(0, 10));
+    if (!within(pack.span, day)) throw new Fault(`${day.date}: a live segment crosses its day boundary`);
+    if (!byDay.has(day.date)) byDay.set(day.date, []);
+    byDay.get(day.date).push(pack);
+  }
+  return byDay;
+}
+
 export async function planHistory({ ref, from, to, hints, inventory, fullFeed = false }, reader, deps = {}) {
   const explicitDays = fullFeed ? null : datesOf(from, to);
   const cache = new Map();
@@ -161,15 +174,13 @@ export async function planHistory({ ref, from, to, hints, inventory, fullFeed = 
     current[dataset] = covers.map((p) => ({ pack: p, days: expand(dataset, p, edges, archive, used) }));
   }
   const domainLive = root.datasets.domains ?? [];
-  const overlays = domainLive.filter((p) => p.tier === 'seg' && overlaps(p.span, span));
-  if (overlays.some((p) => !within(p.span, span))) throw new Fault('a live domains segment crosses the replay interval');
+  const overlays = replayOverlays(domainLive, span);
   const inputsFor = (dataset, day) => current[dataset].flatMap((p) => p.days).filter((p) => p.span.start === day.start && p.span.end === day.end);
   const gaps = [];
   const gapDomainDays = new Set();
   const replay = days.flatMap((day) => {
     const canonical = Object.fromEntries(DATASETS.map((dataset) => [dataset, inputsFor(dataset, day)]));
-    const extra = overlays.filter((p) => overlaps(p.span, day));
-    if (extra.some((p) => !within(p.span, day))) throw new Fault(`${day.date}: a live segment crosses its day boundary`);
+    const extra = overlays.get(day.date) ?? [];
     if (fullFeed && current.feed.every(({ pack }) => !overlaps(pack.span, day))) {
       const sources = Object.keys(root.gaps).filter((source) => root.gaps[source].includes(day.date));
       if (sources.length > 0) {
