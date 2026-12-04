@@ -321,7 +321,7 @@ export async function main(argv, deps = {}) {
 
 // `merge` is writeRange of packages/compact; a test passes a defective one, to
 // show that the check of each part catches what it writes.
-async function run(argv, { reader = anonymousReader(), out = console.log, err = console.error, sleep, random, merge = writeRange }) {
+async function run(argv, { reader, out = console.log, err = console.error, sleep, random, merge = writeRange }) {
   const deps = { sleep, random, log: (l) => err(`range: ${l}`) };
   const io = { out, err, merge };
   try {
@@ -329,10 +329,11 @@ async function run(argv, { reader = anonymousReader(), out = console.log, err = 
     checkOutDir(args.out, '--out');
     const plan = readPlan(args.planPath);
     if (plan.verdict !== 'ready') throw new UsageError(`the plan's verdict is ${plan.verdict}: there is nothing to merge`);
+    const rangeReader = reader ?? anonymousReader({ retryRangeBody: plan.dataset === 'names' && plan.tier === 'd' });
     onOutput(args.out, '--out', () => mkdirSync(args.out, { recursive: true }));
     const opener = async (copy) => {
       const codec = copy === 'key' ? codecOf(plan.dataset) : timeCodecFor(plan.dataset, plan.tier);
-      const opened = await openInputs(plan, copy, codec, args.inputs, reader, deps);
+      const opened = await openInputs(plan, copy, codec, args.inputs, rangeReader, deps);
       return { codec, ...opened };
     };
     if (args.verb === 'count') await count(plan, args.range, args.out, io, opener);

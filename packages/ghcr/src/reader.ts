@@ -137,6 +137,12 @@ class BodyTimeoutError extends GhcrError {
   }
 }
 
+class BodyInterruptedError extends GhcrError {
+  constructor(total: number, err: unknown) {
+    super("unreachable", `a body broke off after ${total} bytes: ${(err as Error)?.message ?? String(err)}`);
+  }
+}
+
 export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
 // One reader's dial: the fetch, its limits, and what it counted.
@@ -239,7 +245,7 @@ export async function readCapped(res: Response, max: number, timeoutMs = REQUEST
   } catch (err) {
     await reader.cancel().catch(() => undefined);
     if (err instanceof GhcrError) throw err;
-    throw new GhcrError("unreachable", `a body broke off after ${total} bytes: ${(err as Error)?.message ?? String(err)}`);
+    throw new BodyInterruptedError(total, err);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
     if (cancel !== undefined) signal?.removeEventListener("abort", cancel);
@@ -573,10 +579,10 @@ export interface ReaderOptions {
   cache?: GhcrCache;
   timeoutMs?: number;
   maxRangeBytes?: number;
-  // A fully buffered range can be replayed once after a body timeout. It
-  // shares the second pass with expired signed-URL recovery. Each pass has
-  // the ordinary head and body deadlines.
-  retryRangeBodyTimeout?: boolean;
+  // A fully buffered range can be replayed once after a body timeout or a
+  // broken response stream. It shares the second pass with expired signed-URL
+  // recovery. Each pass has the ordinary head and body deadlines.
+  retryRangeBody?: boolean;
   // The repositories this reader reads: `<namespace>/<package...>` only, any
   // other refused with `usage` before a request. Default NAMESPACE.
   namespace?: string;
@@ -608,7 +614,7 @@ export function ghcrReader(options: ReaderOptions): GhcrReader {
   const d = dialer(options);
   const cache = options.cache ?? null;
   const maxRange = options.maxRangeBytes ?? RANGE_MAX_BYTES;
-  const retryRangeBodyTimeout = options.retryRangeBodyTimeout === true;
+  const retryRangeBody = options.retryRangeBody === true;
   const namespace = options.namespace ?? NAMESPACE;
   if (typeof namespace !== "string" || !NAMESPACE_PATH.test(namespace)) throw new GhcrError("usage", `the namespace ${JSON.stringify(namespace)} is not lowercase path components joined by /`);
   const allowed = options.allowBlobHosts ?? [];
@@ -834,9 +840,9 @@ export function ghcrReader(options: ReaderOptions): GhcrReader {
         const { bytes, size } = await rangeBytes(res, start, end, what, u.host, signal);
         return { bytes, size, host: u.host, unexpected: !u.hostname.endsWith(BLOB_HOST_SUFFIX), se: s.signed.se, signed: s.from };
       } catch (e) {
-        if (!retryRangeBodyTimeout || !(e instanceof BodyTimeoutError)) throw e;
+        if (!retryRangeBody || !(e instanceof BodyTimeoutError || e instanceof BodyInterruptedError)) throw e;
         checkRangeSignal(signal);
-        if (fresh) throw new GhcrError("timeout", `${what}: ${e.message}`);
+        if (fresh) throw new GhcrError(e.code, `${what}: ${e.message}`);
         // readCapped has canceled the response and released none of its bytes.
         // The next pass asks GHCR for the same digest and range, bypassing a kept URL.
       }

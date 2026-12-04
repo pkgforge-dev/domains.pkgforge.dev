@@ -48,7 +48,7 @@ const USAGE = 'usage: node scripts/ghcr/check-public.mjs PACKAGE [--tag TAG]';
 export const isNotPublic = (err) => err instanceof GhcrError && (err.code === 'refused' || err.code === 'missing');
 
 // The reader every anonymous script uses: the contact User-Agent, the global fetch.
-export const anonymousReader = ({ retryRangeBodyTimeout = false } = {}) => ghcrReader({ userAgent: USER_AGENT, retryRangeBodyTimeout });
+export const anonymousReader = ({ retryRangeBody = false } = {}) => ghcrReader({ userAgent: USER_AGENT, retryRangeBody });
 
 // argv minus the flags this script takes, or a string naming what is wrong.
 function parse(argv) {

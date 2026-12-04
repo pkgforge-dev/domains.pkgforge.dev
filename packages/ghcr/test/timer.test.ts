@@ -166,7 +166,7 @@ test("timer: a range body timeout discards partial bytes and re-reads the same r
     userAgent: UA,
     cache,
     timeoutMs: T,
-    retryRangeBodyTimeout: true,
+    retryRangeBody: true,
     async fetcher(url, init) {
       const headers = new Headers(init.headers);
       calls.push({ url, range: headers.get("range") });
@@ -212,7 +212,7 @@ test("timer: two stalled range bodies end with a typed timeout and no third requ
   const g = ghcrReader({
     userAgent: UA,
     timeoutMs: T,
-    retryRangeBodyTimeout: true,
+    retryRangeBody: true,
     async fetcher() {
       const body = new ReadableStream<Uint8Array>({
         cancel() {
@@ -235,4 +235,116 @@ test("timer: two stalled range bodies end with a typed timeout and no third requ
   await assert.rejects(p, (e: unknown) => e instanceof GhcrError && e.code === "timeout" && e.message.includes(digest));
   assert.equal(cancelled, 2);
   assert.equal(g.dial.count, 2);
+});
+
+test("a broken buffered response retries once, preserving the exact immutable range and transport error", async () => {
+  const digest = `sha256:${"3".repeat(64)}`;
+  const headers = { "content-range": "bytes 1-3/5" };
+  for (const [optIn, recovers, expectedReads] of [
+    [true, true, 2],
+    [true, false, 2],
+    [false, false, 1],
+  ] as const) {
+    const calls: { url: string; range: string | null }[] = [];
+    const g = ghcrReader({
+      userAgent: UA,
+      retryRangeBody: optIn,
+      async fetcher(url, init) {
+        calls.push({ url, range: new Headers(init.headers).get("range") });
+        const body = recovers && calls.length === 2 ? new Uint8Array([1, 2, 3]) : interruptedRangeBody();
+        return new Response(body, { status: 206, headers });
+      },
+    });
+    const pending = g.readRange(REPO, digest, 1, 4);
+    if (recovers) {
+      const result = await pending;
+      assert.deepEqual(result.bytes, new Uint8Array([1, 2, 3]));
+      assert.equal(result.size, 5);
+    } else {
+      await assert.rejects(
+        pending,
+        (e: unknown) => e instanceof GhcrError && e.code === "unreachable" && /a body broke off after 1 bytes: terminated/.test(e.message) && (!optIn || e.message.includes(digest)),
+      );
+    }
+    assert.deepEqual(
+      calls,
+      Array.from({ length: expectedReads }, () => ({ url: `https://ghcr.io/v2/${REPO}/blobs/${digest}`, range: "bytes=1-3" })),
+    );
+  }
+});
+
+function interruptedRangeBody(signal?: AbortController): ReadableStream<Uint8Array> {
+  let sent = false;
+  return new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (!sent) {
+          sent = true;
+          controller.enqueue(new Uint8Array([99]));
+          return;
+        }
+        signal?.abort();
+        controller.error(new TypeError("terminated"));
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+test("buffered body replay excludes caller cancellation, HTTP errors and clean range mismatches", async () => {
+  const digest = `sha256:${"4".repeat(64)}`;
+  const headers = { "content-range": "bytes 1-3/5" };
+  for (const [fetcher, code] of [
+    [async () => new Response(interruptedRangeBody(), { status: 503 }), "upstream"],
+    [async () => new Response(interruptedRangeBody(), { status: 206, headers: { "content-range": "bytes 1-2/5" } }), "integrity"],
+    [async () => new Response(new Uint8Array([1, 2]), { status: 206, headers }), "integrity"],
+    [async () => new Response(new Uint8Array([1, 2, 3, 4]), { status: 206, headers }), "integrity"],
+  ] as const) {
+    const g = ghcrReader({ userAgent: UA, retryRangeBody: true, fetcher });
+    await assert.rejects(g.readRange(REPO, digest, 1, 4), (e: unknown) => e instanceof GhcrError && e.code === code);
+    assert.equal(g.dial.count, 1, code);
+  }
+  const stop = new AbortController();
+  const g = ghcrReader({
+    userAgent: UA,
+    retryRangeBody: true,
+    fetcher: async () => new Response(interruptedRangeBody(stop), { status: 206, headers }),
+  });
+  await assert.rejects(g.readRange(REPO, digest, 1, 4, { signal: stop.signal }), (e: unknown) => e instanceof GhcrError && e.code === "timeout" && /canceled/.test(e.message));
+  assert.equal(g.dial.count, 1);
+});
+
+test("timer: an opted-in buffered range times out on its first response head without replay", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const digest = `sha256:${"5".repeat(64)}`;
+  const g = ghcrReader({ userAgent: UA, retryRangeBody: true, fetcher: hang, timeoutMs: T });
+  const pending = g.readRange(REPO, digest, 1, 4);
+  const state = track(pending);
+  await flush();
+  t.mock.timers.tick(T);
+  await settle();
+  assert.equal(state.settled(), true);
+  await assert.rejects(pending, (e: unknown) => e instanceof GhcrError && e.code === "timeout" && /did not answer within 10 s/.test(e.message));
+  assert.equal(g.dial.count, 1);
+});
+
+test("a replayed buffered range checks the new response before returning bytes", async () => {
+  const digest = `sha256:${"6".repeat(64)}`;
+  const headers = { "content-range": "bytes 1-3/5" };
+  for (const [replyHeaders, bytes] of [
+    [{ "content-range": "bytes 2-4/5" }, new Uint8Array([1, 2, 3])],
+    [headers, new Uint8Array([1, 2])],
+  ] as const) {
+    let attempt = 0;
+    const g = ghcrReader({
+      userAgent: UA,
+      retryRangeBody: true,
+      async fetcher() {
+        attempt += 1;
+        return attempt === 1 ? new Response(interruptedRangeBody(), { status: 206, headers }) : new Response(bytes, { status: 206, headers: replyHeaders });
+      },
+    });
+    await assert.rejects(g.readRange(REPO, digest, 1, 4), (e: unknown) => e instanceof GhcrError && e.code === "integrity");
+    assert.equal(g.dial.count, 2);
+  }
 });

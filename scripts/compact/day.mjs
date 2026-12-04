@@ -454,7 +454,7 @@ export async function main(argv, deps = {}) {
 async function dayJob(
   argv,
   {
-    reader = anonymousReader({ retryRangeBodyTimeout: true }),
+    reader = anonymousReader({ retryRangeBody: true }),
     out = console.log,
     err = console.error,
     env = process.env,

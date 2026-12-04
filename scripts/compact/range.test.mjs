@@ -10,10 +10,11 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CompactError, planRanges, writeRange } from '@domains/compact';
-import { artifactType, GhcrError } from '@domains/ghcr';
+import { CompactError, planFile, planRanges, planTier, writeRange } from '@domains/compact';
+import { artifactType, GhcrError, REQUEST_TIMEOUT_MS } from '@domains/ghcr';
 import { PackError, readIdx } from '@domains/pack';
-import { canonical, SOURCES_LAYER_FORMAT } from '@domains/root';
+import { buildRoot, canonical, SOURCES_LAYER_FORMAT } from '@domains/root';
+import { blobsOf, dayNo, entryOf, name, PSL, segment, writeDir } from '../../packages/compact/test/daily-helpers.ts';
 import { RateLimitError } from '../ghcr/rate.mjs';
 import { registry } from '../root/fixture.mjs';
 import { Fault } from '../root/lib.mjs';
@@ -228,6 +229,72 @@ test('range cli: the inputs read from GHCR with no credential give the parts the
     // The same plan copied elsewhere reads the same.
     cpSync(w.planPath, join(dir, 'copy.json'));
     assert.equal((await call(main, ['all', '--plan', join(dir, 'copy.json'), '--inputs', w.inputsDir, '--out', join(dir, 'again')])).code, EXIT.ok);
+  }));
+
+test('range cli: the names day retries a stalled buffered part and writes the same files as local inputs', (t) =>
+  inTmp(async (dir) => {
+    const start = '2026-10-27T00:00:00Z';
+    const end = '2026-10-28T00:00:00Z';
+    const input = await segment('thc-ct', start, end, [name('com.synthetic', 'thc-ct', dayNo('2026-10-27'))], { dataset: 'names' });
+    const inputDir = join(dir, 'inputs');
+    writeDir(inputDir, input);
+    const root = buildRoot({ live: null, psl: PSL, now: '2026-10-29T00:00:00Z', add: [entryOf(input)] });
+    const plan = planTier(root, 'names', 'd', start);
+    assert.equal(plan.verdict, 'ready', plan.reason);
+    const planPath = join(dir, 'plan.json');
+    const key = planRanges([readIdx(input.idx)], { ranges: 1 });
+    writeFileSync(planPath, JSON.stringify(planFile({ plan, root: 'fixture', key, time: null })));
+    const local = join(dir, 'local');
+    const remote = join(dir, 'remote');
+    const argv = ['write', '--plan', planPath, '--range', '0'];
+    assert.equal((await call(main, [...argv, '--inputs', inputDir, '--out', local])).code, EXIT.ok);
+
+    const blobs = blobsOf(input);
+    const target = input.json.layers[0].digest;
+    const calls = [];
+    const stalled = Promise.withResolvers();
+    let cancelled = false;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      const { hostname, pathname } = new URL(url);
+      assert.equal(hostname, 'ghcr.io');
+      const [kind, digest] = pathname.split('/').slice(-2);
+      assert.equal(kind, 'blobs');
+      const bytes = blobs.get(digest);
+      assert.ok(bytes, pathname);
+      const range = new Headers(init.headers).get('range');
+      const [, startText, endText] = /^bytes=(\d+)-(\d+)$/.exec(range);
+      const lo = Number(startText);
+      const hi = Number(endText);
+      const headers = { 'content-range': `bytes ${lo}-${hi}/${bytes.length}` };
+      if (digest === target) {
+        calls.push({ url, range });
+        if (calls.length === 1) {
+          const body = new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array([255]));
+              stalled.resolve();
+            },
+            cancel() {
+              cancelled = true;
+            },
+          });
+          return new Response(body, { status: 206, headers });
+        }
+        assert.equal(cancelled, true);
+      }
+      return new Response(bytes.subarray(lo, hi + 1), { status: 206, headers });
+    });
+    const run = call(main, [...argv, '--out', remote]);
+    await Promise.race([stalled.promise, run.then((result) => assert.fail(`range finished before the stalled read: ${result.text}`))]);
+    // The fetch mock signals as it constructs the response. Let readCapped start its own deadline.
+    await new Promise((resolve) => setImmediate(resolve));
+    t.mock.timers.tick(REQUEST_TIMEOUT_MS);
+    const result = await run;
+    assert.equal(result.code, EXIT.ok, result.text);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[0], calls[1]);
+    assert.deepEqual(filesOf(remote), filesOf(local));
   }));
 
 test('range cli: a time copy cut into fewer ranges than the key copy: the ranges past it count and write the key copy alone, and the assembly merges both', () =>
