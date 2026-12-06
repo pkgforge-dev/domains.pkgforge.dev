@@ -159,7 +159,7 @@ jobs:
   promote:
     # Only main's code moves the root: a dispatch or a caller on another branch is skipped whole.
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # A caller's job takes no timeout-minutes (a reusable workflow call), so this file holds it.
     timeout-minutes: 15
     # issues: write joins with scripts/track-issue (DOM-034), which raises an
