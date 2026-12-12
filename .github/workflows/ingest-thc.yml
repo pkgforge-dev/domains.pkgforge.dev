@@ -120,7 +120,7 @@ jobs:
     # Only main's code ingests: a dispatch on another branch plans nothing, so
     # no job after it runs.
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -234,7 +234,7 @@ jobs:
   ingest:
     needs: plan
     if: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.any == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # D29 of DOM-029: the run step's 150 minutes, the setup and the push.
     timeout-minutes: 165
     # issues: write joins with scripts/track-issue (DOM-034), for the issue
@@ -349,7 +349,7 @@ jobs:
   push:
     needs: [plan, ingest]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && (needs.plan.outputs.any == 'true' || needs.plan.outputs.proposals == 'true') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     concurrency:
       group: root-writer
