@@ -108,7 +108,7 @@ jobs:
   plan:
     # Only main's code compacts: a dispatch on another branch plans nothing.
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -266,7 +266,7 @@ jobs:
   count:
     needs: plan
     if: needs.plan.outputs.counted == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
       contents: read
@@ -318,7 +318,7 @@ jobs:
     # count is skipped when no unit has more than one range. A leg whose
     # unit's counts are missing fails alone: range.mjs refuses its window.
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.ready == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 180
     permissions:
       contents: read
@@ -383,7 +383,7 @@ jobs:
   assemble:
     needs: [plan, compact]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.plan.result == 'success' && needs.plan.outputs.ready == 'true' && needs.compact.result != 'skipped' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 180
     permissions:
       contents: read
@@ -609,7 +609,7 @@ jobs:
   gather:
     needs: assemble
     if: ${{ !cancelled() && needs.assemble.result != 'skipped' }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
